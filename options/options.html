@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>songs &amp; stats</title>
+<script src="theme.js"></script>
+<style>
+  :root{--bg:#161618;--ink:#e9e9e6;--muted:#85857f;--line:#242427;--hover:#1c1c1f;--soft:#222226;--c1:#c9dca0;--c2:#ecaa95;--c3:#a3b6f0;
+        --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+  :root[data-theme=light]{--bg:#f7f7f4;--ink:#2a2a28;--muted:#93938c;--line:#e8e8e2;--hover:#f0f0eb;--soft:#ecece6;--c1:#6a8a3a;--c2:#d4704f;--c3:#5f78d0}
+  @media (prefers-color-scheme:light){
+    :root:not([data-theme=dark]){--bg:#f7f7f4;--ink:#2a2a28;--muted:#93938c;--line:#e8e8e2;--hover:#f0f0eb;--soft:#ecece6;--c1:#6a8a3a;--c2:#d4704f;--c3:#5f78d0}
+  }
+  html{color-scheme:light dark}
+  :root[data-theme=light]{color-scheme:light}
+  :root[data-theme=dark]{color-scheme:dark}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+  /* The page itself never scrolls: header stays, only #out scrolls. */
+  main{height:100vh;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column}
+  main > header, main > .bar{width:calc(100% - 40px);max-width:860px;margin-left:auto;margin-right:auto;box-sizing:border-box}
+  #out{flex:1;min-height:0;overflow-y:auto;padding:0 max(20px, calc(50% - 430px)) 56px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+  h1{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:0}
+  #summary{font-size:12px;color:var(--muted)}
+  #summary b{color:var(--ink);font-weight:500}
+  .opt{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:auto}
+  .opt input{accent-color:var(--c1);margin:0}
+  .bar{display:flex;gap:14px;align-items:center;margin:18px 0 8px;flex-wrap:wrap}
+  .tabs{display:flex;gap:2px;background:var(--soft);border-radius:8px;padding:2px}
+  .tab{background:none;border:0;border-radius:6px;padding:5px 13px;font:500 13px inherit;font-family:inherit;color:var(--muted);cursor:pointer}
+  .tab:hover{color:var(--ink)}
+  .tab.on{background:var(--bg);color:var(--ink)}
+  .act{background:none;border:0;padding:0;font:12px inherit;font-family:inherit;color:var(--muted);cursor:pointer}
+  .act:hover{color:var(--ink)}
+  .act.on{color:var(--c1)}
+  .spacer{flex:1}
+  input[type=search],select{background:none;color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0;padding:2px 0;font:13px inherit;font-family:inherit}
+  select{background:var(--bg)}
+  input[type=search]{width:110px} input[type=search]:focus,select:focus{outline:0;border-bottom-color:var(--muted)}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;color:var(--muted);font-weight:400;font-size:12px;padding:8px 8px;position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+  td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+  tbody tr:hover > td,tr.click:hover > td{background:var(--hover)}
+  td.n{color:var(--muted);width:40px;font-size:13px;font-variant-numeric:tabular-nums}
+  /* podium: the top three are tinted */
+  td.n.top1,td.n.top2,td.n.top3{font-weight:600}
+  td.n.top1{color:var(--c1)} td.n.top2{color:var(--c2)} td.n.top3{color:var(--c3)}
+  td.s{width:64px;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+  td.s.love{color:var(--c1)} td.s.fine{color:var(--ink)} td.s.dislike{color:var(--c2)}
+  .artist{color:var(--muted);font-size:12px;margin-top:1px}
+  .x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:13px;opacity:0}
+  tr:hover .x{opacity:.8} .x:hover{color:var(--c2);opacity:1}
+  tr.click{cursor:pointer}
+  .back{font-size:12px;color:var(--muted);cursor:pointer;margin:8px 0 14px;display:inline-block} .back:hover{color:var(--ink)}
+  h2{font-size:22px;font-weight:600;letter-spacing:-.02em;margin:2px 0 6px}
+  tbody.reorder tr[data-id]{cursor:grab} tr.dragging{opacity:.3}
+  tr.sec td{font-size:12px;font-weight:500;padding:18px 8px 6px;color:var(--ink)}
+  tr.sec td span{font-weight:400;color:var(--muted);margin-left:8px}
+  tr.ph td{color:var(--muted);text-align:center;padding:14px;border:1px dashed var(--line);font-size:12px}
+  tbody:has(tr[data-id]) tr.ph{display:none}
+  .hint{color:var(--muted);font-size:12px;margin:4px 0 10px;line-height:1.5}
+  .hint b{color:var(--ink);font-weight:500}
+  th.sortable{cursor:pointer;user-select:none;white-space:nowrap} th.sortable:hover{color:var(--ink)} th.sorted{color:var(--ink)}
+  td.artistcol{color:var(--muted);font-size:13px}
+  td.plays{font-size:13px;width:44px;font-variant-numeric:tabular-nums} th[title]{cursor:help}
+  td.date{color:var(--muted);font-size:12px;white-space:nowrap;width:100px}
+  td.pl{width:64px;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+  td.rk{width:120px;font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums} td.rk b{color:var(--ink);font-weight:500}
+  /* last 30 days: a plain log, no cards */
+  .log{margin-top:6px}
+  .log h3{font-size:12px;font-weight:500;color:var(--muted);margin:30px 0 10px}
+  .log h3 small{font-size:12px;margin-left:8px}
+  .log small{color:var(--muted);font-size:12px}
+  .more{display:block;margin:8px 0 0 38px;font-size:12px}
+  .monthnav{display:flex;align-items:center;gap:10px;margin:6px 0 0}
+  .monthnav .act{font-size:20px;line-height:1;padding:0 4px} .monthnav .act:disabled{opacity:.25;cursor:default}
+  .tally{display:flex;gap:28px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
+  .tally b{display:block;font-size:34px;font-weight:600;letter-spacing:-.03em;color:var(--ink);font-variant-numeric:tabular-nums}
+  .mp{display:flex;gap:22px;align-items:flex-start}
+  .mp ol{list-style:none;margin:0;padding:0;flex:1;min-width:0}
+  .mp li{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .mp li:first-child span{font-size:18px;font-weight:500}
+  .mp i{font-style:normal;width:16px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+  .mp i.top1{color:var(--c1);font-weight:600} .mp i.top2{color:var(--c2);font-weight:600} .mp i.top3{color:var(--c3);font-weight:600}
+  .mp span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mp small{display:block}
+  .mp em{font-style:normal;font-size:13px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .record{flex:none;width:96px;height:96px;margin-top:4px;border-radius:50%;position:relative;animation:spin 9s linear infinite;
+    background:repeating-radial-gradient(circle at center,#17171a 0 2px,#232327 2px 4px);box-shadow:0 4px 14px #0003}
+  .record::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 30deg,transparent 0 20%,#ffffff14 25%,transparent 30% 70%,#ffffff12 75%,transparent 80%)}
+  .record span{position:absolute;inset:36%;border-radius:50%;background:var(--c2)}
+  .record span::after{content:"";position:absolute;inset:38%;border-radius:50%;background:var(--bg)}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.record{animation:none}}
+  .cloud{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;line-height:1.2}
+  .nm{font-weight:500;letter-spacing:-.01em;color:var(--ink)} .nm.c1{color:var(--c1)} .nm.c2{color:var(--c2)} .nm.c3{color:var(--c3)}
+  .nm sup{font-size:10px;color:var(--muted);margin-left:2px;font-weight:400}
+  .duo{display:grid;grid-template-columns:auto 1fr;gap:44px;align-items:start}
+  .week{display:grid;grid-template-columns:repeat(7,24px);gap:4px}
+  .week span{font-size:10px;color:var(--muted);text-align:center}
+  .cell{width:24px;height:24px;border-radius:6px;background:color-mix(in srgb,var(--c1) calc(var(--l) * 100%),var(--soft))}
+  .blank{width:24px;height:24px}
+  .parts{display:flex;gap:26px}
+  .part b{display:block;font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .part span{font-size:12px;color:var(--muted)}
+  .part.peak b{color:var(--c3)}
+  .facts{list-style:none;margin:0;padding:0}
+  .facts li{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)} .facts b{color:var(--ink);font-weight:500}
+  @media (max-width:640px){.duo{grid-template-columns:1fr}.mp{flex-direction:column}}
+  .empty{color:var(--muted);padding:64px 0;font-size:13px;line-height:1.6}
+  .merge{display:flex;gap:10px;align-items:baseline;margin:20px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);flex-wrap:wrap}
+  .merge select{max-width:240px}
+  #suggest{position:fixed;z-index:50;max-height:196px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 8px 24px #0005;font-size:13px}
+  #suggest[hidden]{display:none}
+  #suggest div{padding:7px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
+  #suggest div:hover,#suggest div.on{background:var(--hover);color:var(--c1)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>songs &amp; stats</h1>
+    <span id="summary"></span>
+    <label class="opt"><input type="checkbox" id="showBtn" checked>rank button on player</label>
+  </header>
+  <div class="bar">
+    <div class="tabs"><button class="tab on" data-tab="songs">Songs</button><button class="tab" data-tab="artists">Artists</button><button class="tab" data-tab="recent">Listening</button></div>
+    <input type="search" id="q" placeholder="Filter…">
+    <button class="act" id="reorder">reorder</button>
+    <span class="spacer"></span>
+    <button class="act" id="theme" title="Switch between following your system, light and dark">theme: auto</button>
+    <button class="act" id="csv">songs csv</button>
+    <button class="act" id="csvArtists">artists csv</button>
+    <button class="act" id="json">backup</button>
+    <button class="act" id="import">import</button>
+    <input type="file" id="file" accept="application/json" hidden>
+  </div>
+  <div id="out"></div>
+</main>
+<script src="../lib/tradsimp.js"></script>
+<script src="../lib/pinyin.js"></script>
+<script src="../lib/artist-names.js"></script>
+<script src="../lib/rank.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

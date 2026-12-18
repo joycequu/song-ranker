@@ -26,18 +26,19 @@
   #summary b{color:var(--ink);font-weight:500}
   .opt{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:auto}
   .opt input{accent-color:var(--c1);margin:0}
-  .bar{display:flex;gap:14px;align-items:center;margin:18px 0 8px;flex-wrap:wrap}
+  .bar{display:flex;gap:2px;align-items:center;margin:18px 0 8px;flex-wrap:wrap}
   .tabs{display:flex;gap:2px;background:var(--soft);border-radius:8px;padding:2px}
   .tab{background:none;border:0;border-radius:6px;padding:5px 13px;font:500 13px inherit;font-family:inherit;color:var(--muted);cursor:pointer}
   .tab:hover{color:var(--ink)}
   .tab.on{background:var(--bg);color:var(--ink)}
-  .act{background:none;border:0;padding:0;font:12px inherit;font-family:inherit;color:var(--muted);cursor:pointer}
-  .act:hover{color:var(--ink)}
-  .act.on{color:var(--c1)}
+  /* text buttons: a bit darker than plain text, with a soft pill on hover, so they read as clickable */
+  .act{background:none;border:0;padding:3px 8px;border-radius:7px;font-family:inherit;font-weight:500;color:color-mix(in srgb,var(--ink) 68%,var(--bg));cursor:pointer}
+  .act:hover{background:var(--soft);color:var(--ink)}
+  .act.on{color:var(--c1);background:var(--soft)}
   .spacer{flex:1}
   input[type=search],select{background:none;color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0;padding:2px 0;font:13px inherit;font-family:inherit}
   select{background:var(--bg)}
-  input[type=search]{width:110px} input[type=search]:focus,select:focus{outline:0;border-bottom-color:var(--muted)}
+  input[type=search]{width:96px;margin:0 6px 0 10px} input[type=search]:focus,select:focus{outline:0;border-bottom-color:var(--muted)}
   table{width:100%;border-collapse:collapse}
   th{text-align:left;color:var(--muted);font-weight:400;font-size:12px;padding:8px 8px;position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
   td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
@@ -73,11 +74,33 @@
   .log h3 small{font-size:12px;margin-left:8px}
   .log small{color:var(--muted);font-size:12px}
   .more{display:block;margin:8px 0 0 38px;font-size:12px}
+  .menu{position:relative}
+  .menu summary{list-style:none;cursor:pointer;font-size:13.333px;font-family:inherit;font-weight:500;padding:3px 8px;border-radius:7px;color:color-mix(in srgb,var(--ink) 68%,var(--bg))} .menu summary::-webkit-details-marker{display:none}
+  .menu summary:hover,.menu[open] summary{color:var(--ink);background:var(--soft)}
+  .menubox{position:absolute;right:0;top:22px;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:5px;display:flex;flex-direction:column;min-width:170px;box-shadow:0 8px 24px #0003}
+  .menubox .act{padding:7px 10px;text-align:left;border-radius:6px;white-space:nowrap} .menubox .act:hover{background:var(--hover);text-decoration:none}
+  .iconbtn{background:none;border:0;color:var(--muted);cursor:pointer;padding:2px 4px;margin-left:6px;vertical-align:-1px;opacity:.7;border-radius:4px}
+  tr:hover .iconbtn,h2:hover .iconbtn,.iconbtn:focus{opacity:1} .iconbtn:hover{color:var(--ink);background:var(--hover)}
+  .rename{display:inline-flex;align-items:center;gap:10px}
+  .rename input{background:none;color:var(--ink);border:0;border-bottom:1px solid var(--muted);font:inherit;padding:1px 0;width:180px;outline:0}
+  h2 .rename input{font:inherit;width:260px}
+  td.pick{width:26px;padding-right:0} td.pick input{accent-color:var(--c1);cursor:pointer;margin:0}
+  .mergebar{display:flex;align-items:center;gap:14px;padding:8px 10px;margin:4px 0 8px;background:var(--soft);border-radius:10px;font-size:13px;color:var(--muted)}
+  .mergebar b{color:var(--ink)}
+  #shareModal{position:fixed;inset:0;z-index:60;background:#000b;display:flex;align-items:center;justify-content:center}
+  #shareModal[hidden]{display:none}
+  #shareModal .box{background:var(--bg);border-radius:14px;padding:16px;max-height:94vh;display:flex;flex-direction:column;gap:12px;align-items:center}
+  #shareModal canvas{max-height:80vh;max-width:86vw;width:auto;height:auto;border-radius:8px}
+  #shareModal .row{display:flex;gap:18px}
+  #addedFilter{font-size:13.333px;font-weight:500;color:color-mix(in srgb,var(--ink) 68%,var(--bg));border:0;border-radius:7px;background:none;padding:3px 6px;cursor:pointer} #addedFilter:hover{color:var(--ink);background:var(--soft)}
+  .newbar{display:flex;align-items:center;gap:16px;margin:6px 0 10px;flex-wrap:wrap}
+  .merge input{width:140px;background:none;color:var(--ink);border:0;border-bottom:1px solid var(--line);font:13px inherit;font-family:inherit;padding:2px 0}
+  .merge input:focus{outline:0;border-bottom-color:var(--muted)}
   .monthnav{display:flex;align-items:center;gap:10px;margin:6px 0 0}
   .monthnav .act{font-size:20px;line-height:1;padding:0 4px} .monthnav .act:disabled{opacity:.25;cursor:default}
   .tally{display:flex;gap:28px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
   .tally b{display:block;font-size:34px;font-weight:600;letter-spacing:-.03em;color:var(--ink);font-variant-numeric:tabular-nums}
-  .mp{display:flex;gap:22px;align-items:flex-start}
+  .mp{display:flex;gap:18px;align-items:flex-start}
   .mp ol{list-style:none;margin:0;padding:0;flex:1;min-width:0}
   .mp li{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
   .mp li:first-child span{font-size:18px;font-weight:500}
@@ -86,7 +109,7 @@
   .mp span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mp small{display:block}
   .mp em{font-style:normal;font-size:13px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .record{flex:none;width:96px;height:96px;margin-top:4px;border-radius:50%;position:relative;animation:spin 9s linear infinite;
+  .record{flex:none;width:150px;height:150px;margin-top:4px;border-radius:50%;position:relative;animation:spin 9s linear infinite;
     background:repeating-radial-gradient(circle at center,#17171a 0 2px,#232327 2px 4px);box-shadow:0 4px 14px #0003}
   .record::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 30deg,transparent 0 20%,#ffffff14 25%,transparent 30% 70%,#ffffff12 75%,transparent 80%)}
   .record span{position:absolute;inset:36%;border-radius:50%;background:var(--c2)}
@@ -99,8 +122,14 @@
   .duo{display:grid;grid-template-columns:auto 1fr;gap:44px;align-items:start}
   .week{display:grid;grid-template-columns:repeat(7,24px);gap:4px}
   .week span{font-size:10px;color:var(--muted);text-align:center}
+  .cell[data-day]{cursor:pointer} .cell.sel{outline:2px solid var(--ink);outline-offset:1px}
+  .dayl{list-style:none;margin:0;padding:0} .dayl li{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+  .dayl small{display:block;color:var(--muted);font-size:11px} .dayl em{font-style:normal;text-align:right;white-space:nowrap}
   .cell{width:24px;height:24px;border-radius:6px;background:color-mix(in srgb,var(--c1) calc(var(--l) * 100%),var(--soft))}
   .blank{width:24px;height:24px}
+  .year{display:grid;grid-template-columns:repeat(6,58px);gap:5px}
+  .mcell{height:58px;border-radius:8px;padding:6px 7px;display:flex;flex-direction:column;justify-content:space-between;background:color-mix(in srgb,var(--c1) calc(var(--l) * 100%),var(--soft))}
+  .mcell span{font-size:11px;color:var(--ink);opacity:.7} .mcell b{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
   .parts{display:flex;gap:26px}
   .part b{display:block;font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .part span{font-size:12px;color:var(--muted)}
@@ -111,10 +140,6 @@
   .empty{color:var(--muted);padding:64px 0;font-size:13px;line-height:1.6}
   .merge{display:flex;gap:10px;align-items:baseline;margin:20px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);flex-wrap:wrap}
   .merge select{max-width:240px}
-  #suggest{position:fixed;z-index:50;max-height:196px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 8px 24px #0005;font-size:13px}
-  #suggest[hidden]{display:none}
-  #suggest div{padding:7px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
-  #suggest div:hover,#suggest div.on{background:var(--hover);color:var(--c1)}
 </style>
 </head>
 <body>
@@ -127,17 +152,22 @@
   <div class="bar">
     <div class="tabs"><button class="tab on" data-tab="songs">Songs</button><button class="tab" data-tab="artists">Artists</button><button class="tab" data-tab="recent">Listening</button></div>
     <input type="search" id="q" placeholder="Filter…">
+    <select id="addedFilter" title="Only show songs added to your rankings recently"><option value="0">all songs</option><option value="7">added in last 7 days</option><option value="30">added in last 30 days</option></select>
     <button class="act" id="reorder">reorder</button>
+    <button class="act" id="editArtists">edit</button>
     <span class="spacer"></span>
+    <button class="act" id="shareBtn"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px"><path d="M8 10V2M5 5l3-3 3 3M3 8.5V13h10V8.5"/></svg>share</button>
+    <button class="act" id="nameMode" title="Show each artist in their own script (Chinese, Korean, Japanese, ...) when known, or exactly as saved from the player">names: native</button>
     <button class="act" id="theme" title="Switch between following your system, light and dark">theme: auto</button>
-    <button class="act" id="csv">songs csv</button>
-    <button class="act" id="csvArtists">artists csv</button>
-    <button class="act" id="json">backup</button>
-    <button class="act" id="import">import</button>
+    <details class="menu" id="dataMenu"><summary>data ▾</summary><div class="menubox">
+      <button class="act" id="csv">export songs (csv)</button><button class="act" id="csvArtists">export artists (csv)</button>
+      <button class="act" id="json">backup (json)</button><button class="act" id="import">import backup</button></div></details>
     <input type="file" id="file" accept="application/json" hidden>
   </div>
   <div id="out"></div>
 </main>
+<div id="shareModal" hidden><div class="box"><canvas id="shareCanvas"></canvas>
+  <div class="row"><button class="act" id="shareDownload">download png</button><button class="act" id="shareCopy">copy image</button><button class="act" id="shareClose">close</button></div></div></div>
 <script src="../lib/tradsimp.js"></script>
 <script src="../lib/pinyin.js"></script>
 <script src="../lib/artist-names.js"></script>

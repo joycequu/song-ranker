@@ -15,9 +15,12 @@
   }[SITE];
 
   // ---------- storage ----------
+  let nameOf = (a) => a.name;                          // how artists are shown (your preferred names); refreshed on every load
   async function load() {
     const o = await chrome.storage.local.get(STORE_KEY);
-    return R.normalizeData(o[STORE_KEY]);
+    const d = R.normalizeData(o[STORE_KEY]);
+    nameOf = R.nameResolver(d);
+    return d;
   }
   const save = (d) => chrome.storage.local.set({ [STORE_KEY]: d });
   const PLAYS_KEY = 'songRankerPlays';
@@ -83,6 +86,17 @@
     const v = new URLSearchParams(location.search).get('v');
     return { src: v ? 'yt:' + v : null, title, artists, isVideo, channel: artists.length ? artists[0].name : null };
   }
+  function readDurationSeconds() {
+    const el = SITE === 'ytm'
+      ? document.querySelector('ytmusic-player-bar .time-info')
+      : document.querySelector('[data-testid="playback-duration"]');
+    if (!el) return null;
+    const txt = SITE === 'ytm' ? (el.textContent.split('/')[1] || '') : el.textContent;
+    const parts = txt.trim().split(':').map(Number);
+    if (!parts.length || parts.some((n) => Number.isNaN(n))) return null;
+    const sec = parts.reduce((t, n) => t * 60 + n, 0);
+    return sec > 0 ? sec : null;
+  }
   const readNowPlaying = () => (SITE === 'ytm' ? readYtm() : readSpotify());
 
   function readPositionSeconds() {
@@ -96,7 +110,9 @@
     return parts.reduce((t, n) => t * 60 + n, 0);
   }
 
-  const artistLine = (s) => (s.artists && s.artists.length ? s.artists.map((a) => a.name).join(', ') : 'Unknown artist');
+  // pencil with its tip at the lower left (same icon as the rankings page)
+  const PENCIL = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="display:block"><path d="M11 2.5l2.5 2.5L5.5 13 2 14l1-3.5z"/></svg>';
+  const artistLine = (s) => (s.artists && s.artists.length ? s.artists.map(nameOf).join(', ') : 'Unknown artist');
   const parseArtists = (str) => str.split(/\s*[,，、;；&]\s*/).map((n) => n.trim()).filter(Boolean).map((name) => ({ name }));
 
   // What the current page item is: the interpreted title/artists, the ranked song it
@@ -122,9 +138,8 @@
       .wrap{position:relative;display:inline-block}
       .dismiss{position:absolute;top:-7px;right:-7px;width:20px;height:20px;border-radius:50%;border:1px solid #555;background:#222;color:#ddd;font-size:12px;line-height:1;cursor:pointer;padding:0;display:none}
       .dismiss:hover{background:#444;color:#fff}
-      .wrap:hover .dismiss{display:block}
-      .fab.ranked{background:${THEME.card};color:#fff;border:1px solid ${THEME.border}}
-      .fab.ranked b{color:${THEME.accent}}
+      .iconlink{background:none;border:0;color:#a7a7a7;cursor:pointer;font-size:14px;padding:2px 6px;border-radius:6px}
+      .iconlink:hover{background:#333;color:#fff}
       .panel{width:340px;background:${THEME.bg};color:#fff;border:1px solid ${THEME.border};border-radius:14px;padding:16px;box-shadow:0 8px 32px #000a}
       h3{margin:0 0 4px;font-size:15px} .sub{color:#a7a7a7;font-size:12px;margin-bottom:12px}
       .btn{display:block;width:100%;text-align:left;background:${THEME.card};color:#fff;border:1px solid ${THEME.border};border-radius:10px;padding:10px 12px;margin-top:8px;cursor:pointer;font-size:13px}
@@ -190,8 +205,8 @@
   function renderBucketPick() {
     const s = flow.song;
     ui.innerHTML = `<div class="panel">
-      <button class="backbtn" data-a="back">← Back</button>
-      <h3>${esc(s.title)}</h3><div class="sub">${esc(artistLine(s))}</div>
+      ${flow.fromConfirm ? '<button class="backbtn" data-a="back">← Back</button>' : ''}   <!-- nothing to go back to unless the check step came first -->
+      <div class="row"><h3>${esc(s.title)}</h3><button class="iconlink" data-a="editsong" title="Edit title or artist">${PENCIL}</button></div><div class="sub">${esc(artistLine(s))}</div>
       <div class="sub" style="color:#fff;font-size:13px">How did you feel about it?</div>
       ${R.BUCKET_ORDER.map((b) => `<button class="btn" data-a="bucket:${b}"><b>${R.BUCKETS[b].label}</b></button>`).join('')}
       <button class="link" data-a="cancel">Cancel</button></div>`;
@@ -229,7 +244,7 @@
     ui.innerHTML = `<div class="panel">
       <button class="backbtn" data-a="back">← Back</button>
       <div class="row"><h3>Which do you prefer?</h3><span class="sub">~${steps} left</span></div>
-      <div class="sub">${esc(R.BUCKETS[flow.bucket].label)} pile${flow.state.pivot != null ? ' · same artist' : ''}</div>
+      <div class="sub">${esc(R.BUCKETS[flow.bucket].label)} pile${flow.state.pivot != null ? (R.titleKey(other.title) === R.titleKey(flow.song.title) ? ' · same song, other artist' : ' · same artist') : ''}</div>
       ${cardHtml('new', flow.song, '')}
       <div class="vs">vs</div>
       ${cardHtml('old', other, '')}
@@ -258,6 +273,7 @@
     data.order[bucket] = list;
     data.songs[song.id] = { id: song.id, title: song.title, artists: song.artists, bucket, rankedAt: Date.now(), addedAt: song.addedAt || Date.now() };   // addedAt: when it first entered your rankings
     if (np.src) data.sources[np.src] = song.id;
+    if (flow.info && flow.info.artists.length) R.linkSong(data, np.src, song.id, flow.info.artists);   // remember how the player spells the artist
     const key = R.songKey(song.title, song.artists, data.aliases);
     (flow.distinct || []).forEach((cid) => { data.distinct[cid + '|' + key] = true; });
     await save(data);
@@ -268,7 +284,37 @@
       <div class="big">${sc.score.toFixed(2)}</div><div class="sub">#${sc.rank} of ${Object.keys(data.songs).length} songs</div>`);
   }
 
-  async function startFlow() {
+  // The pencil in the ranking panel: fix the title/artist of the song being ranked. It is saved together with the ranking
+  // (for a song you already ranked, that edits the saved song; its score comes from this re-ranking).
+  function renderEdit(error) {
+    const d = flow.editDraft;
+    ui.innerHTML = `<div class="panel">
+      <h3>Edit song</h3><div class="sub">Fix how this song is saved.</div>
+      <label>Title</label><input id="f-title" value="${esc(d.title)}">
+      <label>Artist (separate several with commas)</label><input id="f-artist" value="${esc(d.artists)}" autocomplete="off">
+      <div class="sugg" id="f-sugg" hidden></div>
+      ${error ? `<div class="err">${esc(error)}</div>` : ''}
+      <button class="btn primary" data-a="saveedit">Save</button>
+      <button class="link" data-a="editcancel">Cancel</button></div>`;
+  }
+  function startEdit() {
+    flow.mode = 'edit';
+    flow.editDraft = { title: flow.song.title, artists: (flow.song.artists || []).map((a) => a.name).join(', ') };
+    renderEdit();
+  }
+  function saveEdit() {
+    const typed = root.getElementById('f-title').value.trim(), title = R.displayTitle(typed);
+    const artists = parseArtists(root.getElementById('f-artist').value);
+    flow.editDraft = { title: typed, artists: artists.map((a) => a.name).join(', ') };
+    if (!title) return renderEdit('Enter a title.');
+    if (!artists.length) return renderEdit('Enter the artist.');
+    const s = flow.song;                                    // for a ranked song this is the saved record itself
+    s.title = title; s.artists = artists;
+    flow.mode = null;
+    renderBucketPick();
+  }
+
+  async function startFlow(forceCheck = false) {
     const np = readNowPlaying();
     if (!np) return;
     const data = await load();
@@ -286,7 +332,7 @@
       prefill: info.artists.length ? info.artists.map((a) => a.name).join(', ')
         : info.artistHint || (inText[0] ? inText[0].name : ''),
     };
-    if (info.needsConfirm || flow.cands.length) return renderConfirm();
+    if (info.needsConfirm || flow.cands.length || forceCheck) return renderConfirm();
     beginRanking(info.title, info.artists);
   }
 
@@ -333,7 +379,7 @@
     flow.bucket = bucket;
     flow.history = [];
     flow.list = flow.data.order[bucket].slice();
-    // First question: a song by the same artist (if the pile has one), then normal binary search.
+    // First question: the same song by another artist, else a song by the same artist (if the pile has one), then normal binary search.
     flow.state = R.startInsertion(flow.list.length, R.pickPivot(flow.list, flow.data.songs, flow.song, flow.data.aliases));
     if (flow.state.done) return finish();
     renderCompare();
@@ -361,6 +407,9 @@
     if (!el) return;
     const a = el.dataset.a;
     if (a === 'start') startFlow();
+    else if (a === 'editsong') startEdit();
+    else if (a === 'saveedit') saveEdit();
+    else if (a === 'editcancel') { flow.mode = null; renderBucketPick(); }
     else if (a === 'dismiss') { dismissed = true; ui.innerHTML = ''; lastShownId = undefined; }
     else if (a === 'back') goBack();
     else if (a === 'cancel') { flow = null; lastShownId = undefined; renderIdle(); }
@@ -406,7 +455,7 @@
       if (e.key === 'Enter' && suggIdx >= 0) { e.preventDefault(); pickSugg(items[suggIdx].dataset.v); return; }
       if (e.key === 'Escape') { box.hidden = true; return; }
     }
-    if (e.key === 'Enter' && flow) confirmSong();
+    if (e.key === 'Enter' && flow) { if (flow.mode === 'edit') saveEdit(); else confirmSong(); }
   });
 
   // ---------- play counting ----------
@@ -415,9 +464,10 @@
   // skipping ahead don't count, and a song that restarts from the top (repeat) counts again.
   const COUNT_AFTER_SECONDS = 30;
   const MAX_TICK = 5;                  // a forward jump bigger than this between checks is a seek, not listening
-  let session = null;                  // { id, lastPos, listened, counted }
+  let session = null;                  // { id, lastPos, listened, counted, playId, ts, saved }
 
-  async function recordPlay(np) {
+  async function recordPlay(np, listened) {
+    let result = null;
     const work = async () => {
       const { info, id, playId } = identify(np, await load());
       const d = await loadPlays();
@@ -426,29 +476,52 @@
       if (now - e.last < 5000) return;                 // two open player tabs would both see this play; count it once
       d.since = d.since || now;
       d.logSince = d.logSince || now;                  // plays before this have no timestamp, so "last 30 days" starts here
-      const keep = now - R.LOG_KEEP_DAYS * 864e5;
-      d.counts[playId] = { n: e.n + 1, last: now, log: (e.log || []).filter((t) => t >= keep).concat(now) };
+      d.counts[playId] = { n: e.n + 1, last: now, log: (e.log || []).concat(now), ls: (e.ls || []).concat([[now, Math.round(listened)]]) };   // history is kept for good (small data), so yearly views work   // ls: seconds listened per play, for "time listened"
+      const du = readDurationSeconds();
+      if (du) { d.dur = d.dur || {}; d.dur[playId] = du; }   // song length
       d.meta = d.meta || {};
       if (!id) d.meta[playId] = { title: info.title, artists: info.artists.map((a) => a.name) };   // so unranked songs can be listed
+      await chrome.storage.local.set({ [PLAYS_KEY]: d });
+      result = { playId, ts: now };
+    };
+    if (navigator.locks) await navigator.locks.request('song-ranker-plays', work); else await work();
+    return result;
+  }
+
+  // Keep the seconds listened for this play up to date (every ~10 s, and when the song ends).
+  async function saveListened(playId, ts, secs) {
+    const work = async () => {
+      const d = await loadPlays(), e = d.counts[playId];
+      if (!e) return;
+      const ls = e.ls || (e.ls = []), row = ls.find((x) => x[0] === ts);
+      if (row) row[1] = Math.round(secs); else ls.push([ts, Math.round(secs)]);
       await chrome.storage.local.set({ [PLAYS_KEY]: d });
     };
     if (navigator.locks) await navigator.locks.request('song-ranker-plays', work); else await work();
   }
+  function endSession() {
+    if (session && session.ts && session.listened > session.saved) saveListened(session.playId, session.ts, session.listened).catch(() => {});
+  }
+  window.addEventListener('pagehide', endSession);
 
   function trackPlays() {
     const np = readNowPlaying();
-    if (!np) { session = null; return; }               // nothing playing
+    if (!np) { endSession(); session = null; return; }   // nothing playing
     const pos = readPositionSeconds();
     if (pos === null) return;
     const id = np.src || 'k:' + norm(np.title + '|' + np.artists.map((a) => a.name).join(','));
-    if (!session || session.id !== id) { session = { id, lastPos: pos, listened: 0, counted: false }; return; }
+    if (!session || session.id !== id) { endSession(); session = { id, lastPos: pos, listened: 0, counted: false, playId: null, ts: null, saved: 0 }; return; }
     const delta = pos - session.lastPos;
-    if (delta < -3 && pos < 5) { session = { id, lastPos: pos, listened: 0, counted: false }; return; }  // restarted
+    if (delta < -3 && pos < 5) { endSession(); session = { id, lastPos: pos, listened: 0, counted: false, playId: null, ts: null, saved: 0 }; return; }  // restarted
     if (delta > 0 && delta <= MAX_TICK) session.listened += delta;
     session.lastPos = pos;
     if (!session.counted && session.listened >= COUNT_AFTER_SECONDS) {
       session.counted = true;
-      recordPlay(np).catch(() => {});                  // extension was reloaded; ignore
+      const s = session;
+      recordPlay(np, s.listened).then((r) => { if (r) { s.playId = r.playId; s.ts = r.ts; s.saved = s.listened; } }).catch(() => {});   // errors: extension was reloaded; ignore
+    } else if (session.ts && session.listened - session.saved >= 10) {
+      session.saved = session.listened;
+      saveListened(session.playId, session.ts, session.listened).catch(() => {});
     }
   }
   setInterval(() => { try { trackPlays(); } catch (e) { /* stale script after reload */ } }, 1000);

@@ -24,8 +24,11 @@
   h1{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:0}
   #summary{font-size:12px;color:var(--muted)}
   #summary b{color:var(--ink);font-weight:500}
-  .opt{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:auto}
+  .opts{display:flex;gap:16px;margin-left:auto}
+  .opt{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer}
   .opt input{accent-color:var(--c1);margin:0}
+  .opts{align-items:center}
+  #axesBtn{display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:12px;line-height:1.4;font-weight:500;color:color-mix(in srgb,var(--ink) 68%,var(--bg));padding:2px 8px;border-radius:7px;background:var(--soft)} #axesBtn:hover{color:var(--ink);background:var(--line)}
   .bar{display:flex;gap:2px;align-items:center;margin:18px 0 8px;flex-wrap:wrap}
   .tabs{display:flex;gap:2px;background:var(--soft);border-radius:8px;padding:2px}
   .tab{background:none;border:0;border-radius:6px;padding:5px 13px;font:500 13px inherit;font-family:inherit;color:var(--muted);cursor:pointer}
@@ -64,6 +67,7 @@
   .hint b{color:var(--ink);font-weight:500}
   th.sortable{cursor:pointer;user-select:none;white-space:nowrap} th.sortable:hover{color:var(--ink)} th.sorted{color:var(--ink)}
   td.artistcol{color:var(--muted);font-size:13px}
+  .alink{cursor:pointer} .alink:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
   td.plays{font-size:13px;width:44px;font-variant-numeric:tabular-nums} th[title]{cursor:help}
   td.date{color:var(--muted);font-size:12px;white-space:nowrap;width:100px}
   td.pl{width:64px;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
@@ -92,6 +96,57 @@
   #shareModal .box{background:var(--bg);border-radius:14px;padding:16px;max-height:94vh;display:flex;flex-direction:column;gap:12px;align-items:center}
   #shareModal canvas{max-height:80vh;max-width:86vw;width:auto;height:auto;border-radius:8px}
   #shareModal .row{display:flex;gap:18px}
+  /* suggest: a little record player that picks songs to put on */
+  #suggestModal{position:fixed;inset:0;z-index:60;background:#000b;display:flex;align-items:center;justify-content:center}
+  #suggestModal[hidden]{display:none}
+  #suggestModal .box{background:var(--bg);border-radius:14px;padding:22px 24px 18px;width:min(460px,92vw);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:14px}
+  .deck{display:block;flex:none;align-self:center;width:320px;height:240px;max-width:100%}
+  .deck .plinth{fill:var(--soft);stroke:var(--line)} .deck .platter{fill:var(--line)}
+  .deck .rec{transform-origin:118px 120px;animation:spin 3.6s linear infinite;animation-play-state:paused}
+  .deck.playing .rec{animation-play-state:running}
+  .deck .groove{fill:none;stroke:#2c2c31;stroke-width:1}
+  .deck .arm{transform-origin:276px 46px;transform:rotate(0deg);transition:transform 1s cubic-bezier(.45,0,.25,1)}
+  .deck.playing .arm{transform:rotate(47deg)}
+  .deck .metal{fill:none;stroke:var(--muted);stroke-linecap:round}
+  .deck .led{fill:var(--line)} .deck.playing .led{fill:var(--c1)}
+  .sugtags{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;min-height:20px}
+  .sugtag{background:none;border:0;padding:2px 0;font:inherit;font-size:12px;color:var(--muted);cursor:pointer} .sugtag:hover{color:var(--ink)} .sugtag.on{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+  .sug{list-style:none;margin:0;padding:0;min-height:280px}   /* room for five rows, so the box keeps one size */
+  .sug li{display:flex;align-items:center;gap:12px;box-sizing:border-box;height:56px;padding:0;border-bottom:1px solid var(--line)}
+  .sug li:last-child{border-bottom:0}
+  .sug i{font-style:normal;width:16px;color:var(--muted);font-size:13px}
+  .sug span{flex:1;min-width:0}
+  .sug small{display:block;color:var(--muted);font-size:12px}
+  .sug em{font-style:normal;font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+  .sug li.in{animation:fadein .4s ease both}
+  .sb{background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;padding:4px 5px;border-radius:6px} .sb:hover{color:var(--ink);background:var(--soft)} @keyframes fadein{from{opacity:0;transform:translateY(4px)}}
+  #suggestModal .row{display:flex;gap:18px;justify-content:center}
+  @media (prefers-reduced-motion:reduce){.deck .vinyl{animation:none}}
+  /* a song's profile: drag the corners of the polygon, add notes */
+  #songModal,#axesModal{position:fixed;inset:0;z-index:60;background:#000b;display:flex;align-items:center;justify-content:center}
+  #axesModal{z-index:70} #songModal[hidden],#axesModal[hidden]{display:none}
+  #songModal .box,#axesModal .box{background:var(--bg);border-radius:14px;padding:20px 24px 16px;width:min(420px,92vw);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+  .sm-title{font-size:16px;font-weight:600} .sm-sub{font-size:12px;color:var(--muted);margin-top:2px}
+  #smPoly{width:100%;max-width:340px;align-self:center;touch-action:none;user-select:none}
+  :is(#smPoly,.polysvg) .ring{fill:none;stroke:var(--line)} :is(#smPoly,.polysvg) .spoke{stroke:var(--line)}
+  #smPoly .dot{fill:var(--c1);stroke:var(--bg);stroke-width:2.5;cursor:grab}
+  :is(#smPoly,.polysvg) .shape{fill:color-mix(in srgb,var(--c1) 28%,transparent);stroke:var(--c1);stroke-width:2;stroke-linejoin:round}
+  :is(#smPoly,.polysvg).unrated .shape{stroke-dasharray:5 4;fill:color-mix(in srgb,var(--c1) 10%,transparent)}
+  :is(#smPoly,.polysvg) text{fill:var(--muted)} #smPoly .val{fill:var(--ink);font-weight:700}
+  .ahead{display:flex;align-items:center;justify-content:space-between;gap:24px}
+  .aprof{flex:none;width:270px}
+  .astats{display:grid;grid-template-columns:auto auto;justify-content:start;gap:3px 18px;margin:8px 0 0;font-size:13px} .astats dt{color:var(--muted)} .astats dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums}
+  .polysvg{display:block;width:100%;user-select:none}
+  .sm-score{font-size:13px;color:var(--muted);text-align:center} .sm-score b{color:var(--ink);font-weight:600}
+  #smNote{width:100%;box-sizing:border-box;min-height:70px;resize:vertical;background:var(--soft);color:var(--ink);border:0;border-radius:8px;padding:9px 11px;font:13px/1.45 inherit;font-family:inherit}
+  #smNote:focus{outline:1px solid var(--line)}
+  #songModal .row,#axesModal .row{display:flex;gap:18px;justify-content:space-between;align-items:center}
+  .axrow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+  .axrow input[type=text]{flex:1;min-width:0;background:none;color:var(--ink);border:0;font:14px inherit;font-family:inherit;padding:3px 0}
+  .axrow input[type=text]:focus{outline:0}
+  .axrow label{font-size:12px;color:var(--muted);white-space:nowrap;display:flex;align-items:center;gap:5px}
+  .axrow input[type=checkbox]{accent-color:var(--c1);margin:0}
+  .notei{color:var(--muted);margin-left:6px;vertical-align:-1px}
   #addedFilter{font-size:13.333px;font-weight:500;color:color-mix(in srgb,var(--ink) 68%,var(--bg));border:0;border-radius:7px;background:none;padding:3px 6px;cursor:pointer} #addedFilter:hover{color:var(--ink);background:var(--soft)}
   .newbar{display:flex;align-items:center;gap:16px;margin:6px 0 10px;flex-wrap:wrap}
   .merge input{width:140px;background:none;color:var(--ink);border:0;border-bottom:1px solid var(--line);font:13px inherit;font-family:inherit;padding:2px 0}
@@ -147,17 +202,18 @@
   <header>
     <h1>songs &amp; stats</h1>
     <span id="summary"></span>
-    <label class="opt"><input type="checkbox" id="showBtn" checked>rank button on player</label>
+    <span class="opts"><label class="opt" title="Rate songs on a polygon (lyrics, singing, melody…) before ranking. Off: rank by comparisons only."><input type="checkbox" id="useProfile" checked>rate with profile</label><button class="act" id="axesBtn" title="Choose what songs are rated on"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7"/><circle cx="10.5" cy="4.5" r="1.6"/><circle cx="5.5" cy="11.5" r="1.6"/></svg>set axes</button>
+    <label class="opt"><input type="checkbox" id="showBtn" checked>rank button on player</label></span>
   </header>
   <div class="bar">
     <div class="tabs"><button class="tab on" data-tab="songs">Songs</button><button class="tab" data-tab="artists">Artists</button><button class="tab" data-tab="recent">Listening</button></div>
     <input type="search" id="q" placeholder="Filter…">
     <select id="addedFilter" title="Only show songs added to your rankings recently"><option value="0">all songs</option><option value="7">added in last 7 days</option><option value="30">added in last 30 days</option></select>
-    <button class="act" id="reorder">reorder</button>
+    <button class="act" id="suggest" title="Pick a few loved songs you haven't played in a while"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px"><path d="M6 11.5V3.5l7-1.5v8"/><circle cx="4.5" cy="11.5" r="1.6"/><circle cx="11.5" cy="10" r="1.6"/></svg>suggest</button>
+    <button class="act" id="reorder"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px"><path d="M5 13V3M2.5 5.5L5 3l2.5 2.5M11 3v10M8.5 10.5L11 13l2.5-2.5"/></svg>reorder</button>
     <button class="act" id="editArtists">edit</button>
     <span class="spacer"></span>
     <button class="act" id="shareBtn"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px"><path d="M8 10V2M5 5l3-3 3 3M3 8.5V13h10V8.5"/></svg>share</button>
-    <button class="act" id="nameMode" title="Show each artist in their own script (Chinese, Korean, Japanese, ...) when known, or exactly as saved from the player">names: native</button>
     <button class="act" id="theme" title="Switch between following your system, light and dark">theme: auto</button>
     <details class="menu" id="dataMenu"><summary>data ▾</summary><div class="menubox">
       <button class="act" id="csv">export songs (csv)</button><button class="act" id="csvArtists">export artists (csv)</button>
@@ -166,12 +222,40 @@
   </div>
   <div id="out"></div>
 </main>
+<div id="songModal" hidden><div class="box">
+  <div><div class="sm-title" id="smTitle"></div><div class="sm-sub" id="smSub"></div></div>
+  <svg id="smPoly" viewBox="-150 -125 300 270"></svg>
+  <div class="sm-score" id="smScore"></div>
+  <textarea id="smNote" placeholder="Notes (optional)"></textarea>
+  <div class="row" style="justify-content:flex-end"><button class="act" id="smClose">done</button></div></div></div>
+<div id="axesModal" hidden><div class="box">
+  <div class="sm-title">Axes</div>
+  <div class="sm-sub">Pick 3 to 8 things to rate songs on. Axes that count are averaged into a song's profile score; the others (calm, energy…) just describe the song.</div>
+  <div id="axList"></div>
+  <div class="row"><button class="act" id="axAdd">+ add axis</button><button class="act" id="axClose">done</button></div></div></div>
+<div id="suggestModal" hidden><div class="box">
+  <svg class="deck" id="deck" viewBox="0 0 320 240" aria-hidden="true">
+    <rect class="plinth" x="2" y="2" width="316" height="236" rx="16"/>
+    <circle class="platter" cx="118" cy="120" r="104"/>
+    <g class="rec"><circle cx="118" cy="120" r="96" fill="#18181b"/><circle class="groove" cx="118" cy="120" r="88"/><circle class="groove" cx="118" cy="120" r="80"/><circle class="groove" cx="118" cy="120" r="72"/><circle class="groove" cx="118" cy="120" r="64"/><circle class="groove" cx="118" cy="120" r="56"/><circle class="groove" cx="118" cy="120" r="48"/><circle class="groove" cx="118" cy="120" r="41"/>
+      <circle cx="118" cy="120" r="32" fill="var(--c2)"/><circle cx="118" cy="120" r="9" fill="none" stroke="#0003" stroke-width="1"/><circle cx="118" cy="120" r="4" fill="var(--soft)"/></g>
+    <g><circle cx="276" cy="46" r="17" fill="var(--bg)" stroke="var(--muted)" stroke-width="2"/><circle cx="276" cy="46" r="6" fill="var(--muted)"/></g>
+    <rect x="262" y="198" width="28" height="9" rx="3" fill="var(--bg)" stroke="var(--line)"/>
+    <g class="arm"><rect x="272" y="14" width="8" height="22" rx="3" fill="var(--muted)"/>
+      <path class="metal" d="M276 46V178" stroke-width="3.5"/><path class="metal" d="M276 178L271 196" stroke-width="3.5"/>
+      <rect x="264" y="190" width="14" height="12" rx="2" fill="var(--ink)" transform="rotate(10 271 196)"/></g>
+    <circle cx="24" cy="222" r="5" fill="var(--bg)" stroke="var(--line)"/><circle class="led" cx="24" cy="222" r="2.2"/>
+  </svg>
+  <div class="sugtags" id="sugTags"></div>
+  <ul class="sug" id="sugList"></ul>
+  <div class="row"><button class="act" id="sugMore">suggest more</button><button class="act" id="sugClose">close</button></div></div></div>
 <div id="shareModal" hidden><div class="box"><canvas id="shareCanvas"></canvas>
   <div class="row"><button class="act" id="shareDownload">download png</button><button class="act" id="shareCopy">copy image</button><button class="act" id="shareClose">close</button></div></div></div>
 <script src="../lib/tradsimp.js"></script>
 <script src="../lib/pinyin.js"></script>
 <script src="../lib/artist-names.js"></script>
 <script src="../lib/rank.js"></script>
+<script src="../lib/polygon.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

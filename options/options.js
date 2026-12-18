@@ -7,8 +7,16 @@
   let sortKey = 'rank';     // Songs tab: which column the list is sorted by
   let sortDir = 'asc';
   let aSortKey = 'rank', aSortDir = 'asc';   // Artists tab sort
+  // Remember the sort order of the Songs and Artists tabs between visits.
+  const SORT_KEYS = { s: ['rank', 'title', 'artist', 'score', 'plays', 'date'], a: ['rank', 'score', 'name', 'n', 'time'] };
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('songRankerSort')) || {}; } catch (e) { return {}; } })();
+  const pick = (v, list, d) => (list.includes(v) ? v : d), dirOf = (v) => (v === 'desc' ? 'desc' : 'asc');
+  sortKey = pick(saved.sortKey, SORT_KEYS.s, 'rank'); sortDir = dirOf(saved.sortDir);
+  aSortKey = pick(saved.aSortKey, SORT_KEYS.a, 'rank'); aSortDir = dirOf(saved.aSortDir);
+  const saveSort = () => { try { localStorage.setItem('songRankerSort', JSON.stringify({ sortKey, sortDir, aSortKey, aSortDir })); } catch (e) { /* not remembered */ } };
   let reordering = false;
   let dragEl = null;
+  let songsScroll = 0, fromSongs = false;   // where the song list was scrolled to, and whether the artist page was opened from it
   let selectedArtist = null; // artist key while viewing one artist's songs
   let data = { songs: {}, order: { love: [], fine: [], dislike: [] } };
   let plays = { since: null, counts: {} };
@@ -39,6 +47,9 @@
   let tidyNote = '';
   const save = () => chrome.storage.local.set({ [STORE_KEY]: data });
 
+  // Artist names as links to that artist's page (the click is handled through data-artist).
+  const artistLinks = (s) => (s.artists && s.artists.length
+    ? s.artists.map((a) => `<span class="alink" data-artist="${esc(R.artistKey(a, data.aliases))}">${esc(nameOf(a))}</span>`).join(', ') : 'Unknown artist');
   const artistLine = (s) => (s.artists && s.artists.length ? s.artists.map(nameOf).join(', ') : 'Unknown artist');
   const shown = (name) => nameOf({ name });
   const bucketName = (b) => R.BUCKETS[b].label;
@@ -54,6 +65,7 @@
   let editing = false;                                   // Artists tab: edit mode (checkboxes to merge, pencils to rename)
   let editingArtist = null;                              // artist key whose name is being edited inline
   const picked = new Set();                              // artist keys ticked for merging
+  const NOTE_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h10v8H8l-3 3v-3H3z"/></svg>';
   const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5l2.5 2.5L5.5 13 2 14l1-3.5z"/></svg>';
   // The artist's name, or (while editing) a small form to change how it is shown.
   const nameCell = (a) => (editingArtist === a.key
@@ -62,16 +74,15 @@
   const podium = (rank) => (rank >= 1 && rank <= 3 ? ' top' + rank : '');
 
   function songRows() {
-    const scores = R.computeScores(data.order);
+    const scores = R.scoresOf(data);
     return Object.keys(scores)
       .map((id) => ({ id, ...data.songs[id], ...scores[id] }))
       .sort((a, b) => a.rank - b.rank);
   }
 
   function updateBar() {
-    $('reorder').style.display = tab === 'songs' ? '' : 'none';
-    $('reorder').textContent = reordering ? 'done' : 'reorder';
-    $('reorder').classList.toggle('on', reordering);
+    $('suggest').style.display = tab === 'songs' && !reordering ? '' : 'none';
+    $('reorder').style.display = tab === 'songs' && !reordering ? '' : 'none';
     $('editArtists').style.display = tab === 'artists' ? '' : 'none';
     $('editArtists').textContent = editing ? 'done' : 'edit';
     $('editArtists').classList.toggle('on', editing);
@@ -88,13 +99,34 @@
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x.dataset.tab === t));
   }
 
+  // The artist's average on each axis, over their songs that have been rated: { values, n } or null.
+  function artistProfile(artist) {
+    const sum = {}, cnt = {}, rated = new Set();
+    for (const id of artist.songIds) {
+      const rt = (data.songs[id] || {}).ratings; if (!rt) continue;
+      rated.add(id);
+      for (const a of data.axes) if (typeof rt[a.id] === 'number') { sum[a.id] = (sum[a.id] || 0) + rt[a.id]; cnt[a.id] = (cnt[a.id] || 0) + 1; }
+    }
+    if (!rated.size) return null;
+    return { n: rated.size, values: Object.fromEntries(data.axes.map((a) => [a.id, cnt[a.id] ? sum[a.id] / cnt[a.id] : 0])) };
+  }
   function renderArtistDetail(artist, scores, total) {
     const rows = artist.songIds
       .map((id) => ({ id, ...data.songs[id], ...scores[id] }))
       .sort((a, b) => a.rank - b.rank);
-    return `<div class="back" data-back>← All artists</div>
-      <h2>${nameCell(artist)}</h2>
-      <div class="sub">${artist.ranked ? `Artist #${artist.rank} · score ${artist.score.toFixed(2)} · ` : `Not ranked yet (needs ${R.MIN_ARTIST_SONGS} songs) · `}${artist.n} song${artist.n === 1 ? '' : 's'} ranked (average ${artist.avg.toFixed(2)})</div>
+    const prof = R.useProfile(data) ? artistProfile(artist) : null;
+    return `<div class="back" data-back>${fromSongs ? '← Songs' : '← All artists'}</div>
+      <div class="ahead"><div>
+        <h2>${nameCell(artist)}</h2>
+        <dl class="astats">
+          <dt>Rank</dt><dd>${artist.ranked ? '#' + artist.rank : '–'}</dd>
+          <dt>Score</dt><dd>${artist.ranked ? artist.score.toFixed(2) : '–'}</dd>
+          <dt>Songs</dt><dd>${artist.n}</dd>
+          <dt>Listened</dt><dd>${artistListenTime().get(artist.key) ? fmtDur(artistListenTime().get(artist.key)) : '–'}</dd>
+        </dl>
+        ${artist.ranked ? '' : `<div class="sub">Needs ${R.MIN_ARTIST_SONGS} ranked songs to get a rank.</div>`}
+      </div>
+      ${prof ? '<div class="aprof"><svg class="polysvg" id="artistPoly"></svg></div>' : ''}</div>
       <table style="margin-top:14px"><tr><th>#</th><th>Score</th><th>Song</th><th>Overall</th></tr>${rows
         .map((s, i) => `<tr><td class="n">${i + 1}</td><td class="s ${s.bucket}"><span>${s.score.toFixed(2)}</span></td>
           <td>${esc(s.title)}<div class="artist">${esc(artistLine(s))}</div></td>
@@ -113,7 +145,7 @@
       return `<tbody class="reorder" data-bucket="${b}"><tr class="sec"><td colspan="4">${esc(label)}<span>scores ${lo.toFixed(1)}–${hi.toFixed(1)}</span></td></tr>${rows}
         <tr class="ph"><td colspan="4">Drop songs here</td></tr></tbody>`;
     }).join('');
-    return `<p class="hint">Drag songs to reorder. Dropping one into a different section changes how you rated it. Changes save automatically.</p>
+    return `<p class="hint">Drag songs to reorder. Dropping one into a different section changes how you rated it. Changes save automatically. <button class="act on" data-reorderdone>done</button></p>
       <table>${body}</table>`;
   }
 
@@ -332,7 +364,7 @@
     }
     await save();
   }
-  const artistName = (k) => shown((artistScoresNow(R.computeScores(data.order)).find((a) => a.key === k) || {}).name || k);
+  const artistName = (k) => shown((artistScoresNow(R.scoresOf(data)).find((a) => a.key === k) || {}).name || k);
 
   // ---------- the shareable wrap: one image card for the period, drawn on a canvas (nothing leaves your computer) ----------
   const palette = () => { const cs = getComputedStyle(document.documentElement), v = (n) => cs.getPropertyValue(n).trim();
@@ -433,11 +465,12 @@
   }
 
   function render() {
-    if ($('nameMode')) $('nameMode').textContent = (data.prefs || {}).names === 'as-saved' ? 'names: as saved' : 'names: native';
     nameOf = R.nameResolver(data);
+    $('useProfile').checked = R.useProfile(data);
+    $('axesBtn').style.display = R.useProfile(data) ? '' : 'none';
     const q = $('q').value.trim().toLowerCase();
     const songs = songRows();
-    const scores = R.computeScores(data.order);
+    const scores = R.scoresOf(data);
     const artists = artistScoresNow(scores);
     $('summary').innerHTML = `<b>${songs.length}</b> songs · <b>${artists.length}</b> artists · local only${tidyNote ? ' · ' + tidyNote : ''}`;
     const out = $('out');
@@ -464,9 +497,9 @@
       const playsTip2 = `A play counts after 30 seconds of listening. Counting started ${plays.since ? new Date(plays.since).toLocaleDateString() : 'when you next play a song'}; earlier plays aren't included.`;
       out.innerHTML = rows.length
         ? `<table><tr>${head('rank', '#')}${head('score', 'Score')}${head('title', 'Song')}${head('artist', 'Artist')}${head('plays', 'Plays', playsTip2)}${head('date', 'Last ranked')}<th></th></tr>${rows
-            .map((s) => `<tr><td class="n${podium(s.rank)}">${s.rank}</td><td class="s ${s.bucket}"><span>${s.score.toFixed(2)}</span></td>
-              <td>${esc(s.title)}</td>
-              <td class="artistcol">${esc(artistLine(s))}</td>
+            .map((s) => `<tr class="click" data-song="${esc(s.id)}"><td class="n${podium(s.rank)}">${s.rank}</td><td class="s ${s.bucket}"><span>${s.score.toFixed(2)}</span></td>
+              <td>${esc(s.title)}${s.note ? `<span class="notei" title="${esc(s.note)}">${NOTE_ICON}</span>` : ''}</td>
+              <td class="artistcol">${artistLinks(s)}</td>
               <td class="plays" title="${esc(playsTip(s.id))}">${playsOf(s.id) || '—'}</td>
               <td class="date" title="${esc(fmtFull(s.rankedAt))}">${esc(fmtDate(s.rankedAt))}</td>
               <td><button class="x" data-del="${esc(s.id)}" title="Remove">✕</button></td></tr>`).join('')}</table>`
@@ -478,7 +511,12 @@
 
     if (selectedArtist) {
       const artist = artists.find((a) => a.key === selectedArtist);
-      if (artist) { out.innerHTML = renderArtistDetail(artist, scores, songs.length); return; }
+      if (artist) {
+        out.innerHTML = renderArtistDetail(artist, scores, songs.length);
+        const poly = $('artistPoly'), prof = poly && artistProfile(artist);
+        if (poly) SongPolygon.draw(poly, data.axes, prof.values, true, { static: true });
+        return;
+      }
       selectedArtist = null; // artist no longer exists (songs removed)
       $('q').style.visibility = 'visible';
     }
@@ -518,26 +556,29 @@
   const csvCell = (v) => '"' + String(v).replace(/"/g, '""') + '"';
 
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
-    selectedArtist = null; editingArtist = null; picked.clear(); // switching tabs always returns to the list
+    if (tab === 'songs') songsScroll = $('out').scrollTop;
+    selectedArtist = null; editingArtist = null; picked.clear(); fromSongs = false; // switching tabs always returns to the list
     setTab(b.dataset.tab);
     render();
+    $('out').scrollTop = b.dataset.tab === 'songs' ? songsScroll : 0;
   }));
   $('q').addEventListener('input', render);
 
   $('out').addEventListener('click', async (e) => {
+    if (e.target.closest('[data-reorderdone]')) { reordering = false; render(); return; }
     const ath = e.target.closest('th[data-asort]');
     if (ath) {
       const key = ath.dataset.asort;
       if (aSortKey === key) aSortDir = aSortDir === 'asc' ? 'desc' : 'asc';
       else { aSortKey = key; aSortDir = ['score', 'n', 'time'].includes(key) ? 'desc' : 'asc'; }
-      render(); return;
+      saveSort(); render(); return;
     }
     const sth = e.target.closest('th[data-sort]');
     if (sth) {                                            // click a column heading to sort; click again to flip
       const key = sth.dataset.sort;
       if (sortKey === key) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
       else { sortKey = key; sortDir = ['score', 'plays', 'date'].includes(key) ? 'desc' : 'asc'; }  // best / most / newest first
-      render();
+      saveSort(); render();
       return;
     }
     const del = e.target.closest('[data-del]');
@@ -568,7 +609,7 @@
     if (e.target.closest('[data-clearpicked]')) { picked.clear(); render(); return; }
     const mp = e.target.closest('[data-mergepicked]');
     if (mp) {
-      const all = artistScoresNow(R.computeScores(data.order));
+      const all = artistScoresNow(R.scoresOf(data));
       const keep = mp.dataset.mergepicked, others = [...picked].filter((k) => k !== keep);
       if (!confirm(`Count every selected artist's songs as “${artistName(keep)}”?`)) return;
       for (const k of others) if (all.some((a) => a.key === k)) await mergeInto(k, keep);
@@ -579,9 +620,21 @@
     if (ed) { editingArtist = ed.dataset.edit; render(); const i = $('renameInput'); if (i) { i.focus(); i.select(); } return; }
     if (e.target.closest('[data-canceledit]')) { editingArtist = null; render(); return; }
     if (e.target.closest('#renameInput')) return;
-    if (e.target.closest('[data-back]')) { selectedArtist = null; render(); return; }
+    if (e.target.closest('[data-back]')) {
+      selectedArtist = null;
+      if (fromSongs) { fromSongs = false; setTab('songs'); render(); $('out').scrollTop = songsScroll; }   // back to the song list, same spot
+      else render();
+      return;
+    }
     const art = e.target.closest('[data-artist]');
-    if (art) { selectedArtist = art.dataset.artist; setTab('artists'); render(); window.scrollTo(0, 0); }
+    if (art) {
+      fromSongs = tab === 'songs';
+      if (fromSongs) songsScroll = $('out').scrollTop;
+      selectedArtist = art.dataset.artist; setTab('artists'); render(); $('out').scrollTop = 0;
+      return;
+    }
+    const sr = e.target.closest('tr[data-song]');            // a song row: open its profile (polygon + notes)
+    if (sr && !e.target.closest('[data-del]')) openSong(sr.dataset.song);
   });
 
   $('out').addEventListener('keydown', (e) => {
@@ -591,24 +644,30 @@
   });
   $('out').addEventListener('change', (e) => { if (e.target.id === 'viewSel') { recentView = e.target.value; selDay = null; render(); } });
 
+  $('useProfile').addEventListener('change', async (e) => {
+    data.prefs.useProfile = e.target.checked;
+    await save(); render();
+  });
   $('showBtn').addEventListener('change', (e) =>
     chrome.storage.local.set({ [SETTINGS_KEY]: { hideButton: !e.target.checked } }));
 
   const THEMES = ['auto', 'light', 'dark'];
   const themeLabel = { auto: 'theme: auto', light: 'theme: light', dark: 'theme: dark' };
+  const ico = (d) => `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px">${d}</svg>`;
+  const themeIcon = {
+    auto: ico('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/>'),
+    light: ico('<circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/>'),
+    dark: ico('<path d="M13 9.6A5.6 5.6 0 0 1 6.4 3 5.6 5.6 0 1 0 13 9.6z"/>'),
+  };
+  const showTheme = () => { $('theme').innerHTML = themeIcon[theme] + themeLabel[theme]; };
   let theme = localStorage.getItem('songRankerTheme');
   if (!THEMES.includes(theme)) theme = 'auto';
-  $('theme').textContent = themeLabel[theme];
+  showTheme();
   $('theme').addEventListener('click', () => {            // auto -> light -> dark
     theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
     if (theme === 'auto') { localStorage.removeItem('songRankerTheme'); delete document.documentElement.dataset.theme; }
     else { localStorage.setItem('songRankerTheme', theme); document.documentElement.dataset.theme = theme; }
-    $('theme').textContent = themeLabel[theme];
-  });
-
-  $('nameMode').addEventListener('click', async () => {
-    data.prefs.names = data.prefs.names === 'as-saved' ? 'native' : 'as-saved';
-    await save(); render();
+    showTheme();
   });
 
   document.addEventListener('click', (e) => {            // close the data menu after choosing something or clicking elsewhere
@@ -618,7 +677,7 @@
 
   $('addedFilter').addEventListener('change', (e) => { addedWithin = Number(e.target.value); render(); });
   $('shareBtn').addEventListener('click', () => {
-    const wrap = buildWrap(R.computeScores(data.order));
+    const wrap = buildWrap(R.scoresOf(data));
     if (!wrap) { alert('Nothing played in this period yet.'); return; }
     drawWrap($('shareCanvas'), wrap);
     $('shareCopy').textContent = 'copy image';
@@ -640,6 +699,163 @@
   });
 
   $('reorder').addEventListener('click', () => { reordering = !reordering; render(); });
+  // Suggest: a record player picks five loved songs you haven't played in a while (skipping anything played in the last 3 days).
+  // Order: score x days since last played (capped at 60; never played counts as 60). At most 2 per artist in each batch of five.
+  // Each pick has an x (not now): hidden for 7 days, then 14, 28, ... up to 128, each time you x it.
+  let sugQueue = [], sugShown = [];
+  // Tags: one per axis. Click to cycle off -> "more <axis>" (rated 4-5) -> "less <axis>" (rated 1-2) -> off; the suggestions then
+  // favour songs that fit (a 3 is a near match and comes after the strong ones). Songs without ratings can't match a tag.
+  const sugTags = {};
+  function renderSugTags() {
+    const box = $('sugTags'), on = R.useProfile(data);
+    for (const k of Object.keys(sugTags)) if (!data.axes.some((a) => a.id === k)) delete sugTags[k];
+    box.style.display = on ? '' : 'none';
+    box.innerHTML = on ? data.axes.map((a) => {
+      const st = sugTags[a.id];
+      return `<button class="sugtag${st ? ' on' : ''}" data-tag="${esc(a.id)}" title="Click to cycle: more, less, off">${st === 'hi' ? 'more ' : st === 'lo' ? 'less ' : ''}${esc(a.name)}</button>`;
+    }).join('') : '';
+  }
+  const snoozeDays = (id) => Math.min(7 * 2 ** (((data.snoozed || {})[id] || {}).n || 0), 128);   // 7, 14, 28, 56, 112, then 128 days
+  function sugCandidates() {
+    const now = Date.now(), scores = R.scoresOf(data), snoozed = data.snoozed || {};
+    const tags = Object.entries(sugTags).filter(([, v]) => v);
+    return Object.keys(scores).filter((id) => scores[id].bucket === 'love' && !(snoozed[id] && snoozed[id].until > now)).map((id) => {
+      const last = (plays.counts[id] && plays.counts[id].last) || 0, days = last ? (now - last) / DAY_MS : Infinity;
+      const rt = (data.songs[id] || {}).ratings || {};
+      const fits = tags.map(([ax, v]) => (typeof rt[ax] === 'number' ? (v === 'hi' ? rt[ax] : 6 - rt[ax]) : 0));   // 5 = exactly what you asked for
+      return { id, ...data.songs[id], ...scores[id], last, days, priority: scores[id].score * Math.min(days, 60), match: fits.every((f) => f >= 3), strong: fits.every((f) => f >= 4) };
+    }).filter((s) => s.days >= 3 && s.match).sort((a, b) => (b.strong - a.strong) || (b.priority - a.priority));
+  }
+  // Take songs off the queue until `current` plus the new ones make five.
+  function sugBatch(current = []) {
+    const keyOf = (s) => (s.artists && s.artists[0] ? R.artistKey(s.artists[0], data.aliases) : '?');
+    const per = new Map(), out = [];
+    for (const s of current) per.set(keyOf(s), (per.get(keyOf(s)) || 0) + 1);
+    for (let i = 0; i < sugQueue.length && current.length + out.length < 5; i++) {
+      const k = keyOf(sugQueue[i]);
+      if ((per.get(k) || 0) >= 2) continue;
+      per.set(k, (per.get(k) || 0) + 1); out.push(...sugQueue.splice(i, 1)); i--;
+    }
+    return out;
+  }
+  const agoText = (s) => (!s.last ? 'not played yet' : s.days < 14 ? `${Math.floor(s.days)} days ago` : s.days < 60 ? `${Math.floor(s.days / 7)} weeks ago` : `${Math.floor(s.days / 30)} months ago`);
+  function renderSug(newId) {
+    $('sugList').innerHTML = sugShown.length
+      ? sugShown.map((s, i) => `<li class="${!newId || s.id === newId ? 'in' : ''}" style="animation-delay:${newId ? 0 : i * 90}ms" data-id="${esc(s.id)}"><i>${i + 1}</i><span>${esc(s.title)}<small>${artistLinks(s)}</small></span><em>${s.score.toFixed(2)} · #${s.rank}<br>${esc(agoText(s))}</em>
+          <button class="sb" data-sug="no" title="Not now (hidden for ${snoozeDays(s.id)} days)">✕</button></li>`).join('')
+      : `<li><span>${sugQueue.length || newId === null ? 'Nothing to suggest yet' : 'That\'s all for now'}<small>${Object.values(sugTags).some(Boolean) ? 'No loved songs match these tags yet. Rate more songs on these axes, or clear a tag.' : 'You have no loved songs, or you played or dismissed them all lately.'}</small></span></li>`;
+  }
+  function showSuggestions(first) {
+    const deck = $('deck');
+    if (first || !sugQueue.length) { sugQueue = sugCandidates(); }
+    deck.classList.remove('playing');                    // needle lifts back to its rest and the record stops...
+    $('sugMore').disabled = true; $('sugList').innerHTML = '';
+    setTimeout(() => {
+      deck.classList.add('playing');                     // ...then the arm swings onto the record and it starts spinning
+      setTimeout(() => {
+        sugShown = sugBatch();
+        if (!sugShown.length && !first) { sugQueue = sugCandidates(); sugShown = sugBatch(); }   // seen them all: start over
+        renderSug(null);
+        deck.classList.remove('playing');                // the five are picked: the record stops and the needle lifts away
+        $('sugMore').disabled = false;
+      }, 2200);                                          // arm swings on (1s), the record spins for a moment
+    }, first ? 350 : 900);
+  }
+  $('suggest').addEventListener('click', () => { $('suggestModal').hidden = false; $('sugList').innerHTML = ''; renderSugTags(); showSuggestions(true); });
+  $('sugTags').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-tag]'); if (!t || $('sugMore').disabled) return;
+    const id = t.dataset.tag, next = { undefined: 'hi', hi: 'lo', lo: undefined }[sugTags[id]];
+    if (next) sugTags[id] = next; else delete sugTags[id];
+    renderSugTags(); showSuggestions(true);
+  });
+  $('sugMore').addEventListener('click', () => showSuggestions(false));
+  document.addEventListener('keydown', (e) => {            // Esc closes whichever popup is open
+    if (e.key !== 'Escape') return;
+    if (!$('axesModal').hidden) { $('axesModal').hidden = true; if (SM.id) drawPoly(); }
+    else if (!$('songModal').hidden) closeSong();
+    else if (!$('suggestModal').hidden) { $('suggestModal').hidden = true; $('deck').classList.remove('playing'); }
+    else if (!$('shareModal').hidden) $('shareModal').hidden = true;
+  });
+  $('sugClose').addEventListener('click', () => { $('suggestModal').hidden = true; $('deck').classList.remove('playing'); });
+  $('suggestModal').addEventListener('click', (e) => { if (e.target.id === 'suggestModal') { $('suggestModal').hidden = true; $('deck').classList.remove('playing'); } });
+  $('sugList').addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-sug]');
+    if (act) {                                             // x: take it out of the list, remember it, bring in the next one
+      const id = act.closest('li').dataset.id, now = Date.now();
+      data.snoozed = data.snoozed || {};
+      data.snoozed[id] = { until: now + snoozeDays(id) * DAY_MS, n: ((data.snoozed[id] || {}).n || 0) + 1 };
+      sugShown = sugShown.filter((s) => s.id !== id);
+      const next = sugBatch(sugShown); sugShown = sugShown.concat(next);
+      renderSug(next[0] ? next[0].id : 'x');
+      await save();
+      return;
+    }
+    const art = e.target.closest('[data-artist]');
+    if (art) { $('suggestModal').hidden = true; fromSongs = tab === 'songs'; if (fromSongs) songsScroll = $('out').scrollTop; selectedArtist = art.dataset.artist; setTab('artists'); render(); $('out').scrollTop = 0; }
+  });
+
+
+  // ---- Song profile: drag the corners of the polygon (one corner per axis, 0-10) and write notes -----------------
+  const SM = { id: null, timer: 0 };
+  const smValues = () => { const rt = (data.songs[SM.id] || {}).ratings; return Object.fromEntries(data.axes.map((a) => [a.id, rt && typeof rt[a.id] === 'number' ? rt[a.id] : 3])); };
+  function drawPoly() {
+    const s = data.songs[SM.id], rated = !!(s && s.ratings);
+    SongPolygon.draw($('smPoly'), data.axes, smValues(), rated);
+    const sc = R.scoresOf(data)[SM.id], prof = R.profileScore(s, data.axes);
+    $('smScore').innerHTML = (rated
+      ? `profile score <b>${prof === null ? '–' : prof.toFixed(1)}</b>${sc ? ` · ranked <b>#${sc.rank}</b> (${sc.score.toFixed(2)})` : ''}`
+      : (sc ? `ranked <b>#${sc.rank}</b> (${sc.score.toFixed(2)})` : ''));
+  }
+  function openSong(id) {
+    const s = data.songs[id]; if (!s) return;
+    SM.id = id;
+    $('smTitle').textContent = s.title; $('smSub').textContent = artistLine(s);
+    $('smNote').value = s.note || '';
+    const on = R.useProfile(data);                          // with profiles off, only the notes are left
+    for (const el of ['smPoly', 'smScore']) $(el).style.display = on ? '' : 'none';
+    $('songModal').hidden = false; if (on) drawPoly();
+  }
+  const smSave = () => { clearTimeout(SM.timer); SM.timer = setTimeout(() => save(), 350); };
+  SongPolygon.attach($('smPoly'), () => data.axes, (axis, val) => {
+    const cur = smValues(); cur[data.axes[axis].id] = val;
+    data.songs[SM.id].ratings = cur;                        // the first touch rates every axis (untouched ones count as 3)
+    smSave(); drawPoly();
+  }, drawPoly);
+  $('smNote').addEventListener('input', () => {
+    const s = data.songs[SM.id]; if (!s) return;
+    const t = $('smNote').value; if (t.trim()) s.note = t; else delete s.note;
+    smSave();
+  });
+  async function closeSong() {
+    if (SM.id === null) return;
+    clearTimeout(SM.timer); SM.id = null; $('songModal').hidden = true;
+    await save(); render();
+  }
+  $('smClose').addEventListener('click', closeSong);
+  $('songModal').addEventListener('click', (e) => { if (e.target.id === 'songModal') closeSong(); });
+
+  // ---- Axes: name them, choose which count toward the profile score --------------------------------------------
+  function drawAxes() {
+    $('axList').innerHTML = data.axes.map((a, i) => `<div class="axrow"><input type="text" data-axname="${i}" value="${esc(a.name)}" maxlength="20">
+      <label title="Average this axis into the profile score"><input type="checkbox" data-axcount="${i}"${a.counts ? ' checked' : ''}>counts</label>
+      <button class="x" style="opacity:.8" data-axdel="${i}" title="Remove"${data.axes.length <= 3 ? ' disabled' : ''}>✕</button></div>`).join('');
+    $('axAdd').disabled = data.axes.length >= 8;
+  }
+  $('axesBtn').addEventListener('click', () => { drawAxes(); $('axesModal').hidden = false; });
+  $('axList').addEventListener('input', (e) => {
+    const i = e.target.dataset.axname; if (i === undefined) return;
+    data.axes[i].name = e.target.value.trim() || data.axes[i].name; smSave();
+  });
+  $('axList').addEventListener('change', (e) => { const i = e.target.dataset.axcount; if (i !== undefined) { data.axes[i].counts = e.target.checked; smSave(); } });
+  $('axList').addEventListener('click', (e) => {
+    const i = e.target.closest('[data-axdel]'); if (!i || data.axes.length <= 3) return;
+    data.axes.splice(Number(i.dataset.axdel), 1); smSave(); drawAxes();
+  });
+  $('axAdd').addEventListener('click', () => {
+    if (data.axes.length >= 8) return;
+    data.axes.push({ id: 'a' + Date.now().toString(36), name: 'New axis', counts: false }); smSave(); drawAxes();
+  });
+  $('axClose').addEventListener('click', () => { $('axesModal').hidden = true; if (SM.id) drawPoly(); render(); });
 
   const outEl = $('out');
   outEl.addEventListener('dragstart', (e) => {
@@ -698,7 +914,7 @@
 
   // One row per song: ranked ones, plus songs you played but never ranked.
   function songStats() {
-    const scores = R.computeScores(data.order), recent = new Map(R.recentPlays(plays, 30).map((r) => [r.id, r.n]));
+    const scores = R.scoresOf(data), recent = new Map(R.recentPlays(plays, 30).map((r) => [r.id, r.n]));
     const meta = plays.meta || {};
     const ids = new Set([...Object.keys(data.songs), ...Object.keys(plays.counts)]);
     const rows = [];
@@ -715,8 +931,10 @@
   }
 
   $('csv').addEventListener('click', () => {
-    const head = 'rank,score,bucket,title,artists,plays_total,plays_last_30_days,last_played,added,last_ranked,duration_seconds';
-    const lines = songStats().map((r) => csvLine([r.rank === '' ? '' : r.rank, r.score === '' ? '' : r.score.toFixed(2), r.bucket, r.title, r.artistNames.join(', ') || 'Unknown artist', r.plays, r.plays30, iso(r.lastPlayed), iso(r.addedAt), iso(r.rankedAt), r.duration || '']));
+    const head = ['rank,score,bucket,title,artists,plays_total,plays_last_30_days,last_played,added,last_ranked,duration_seconds,profile_score,notes', ...data.axes.map((a) => csvCell(a.name))].join(',');
+    const lines = songStats().map((r) => csvLine([r.rank === '' ? '' : r.rank, r.score === '' ? '' : r.score.toFixed(2), r.bucket, r.title, r.artistNames.join(', ') || 'Unknown artist', r.plays, r.plays30, iso(r.lastPlayed), iso(r.addedAt), iso(r.rankedAt), r.duration || '',
+      (() => { const p = R.profileScore(data.songs[r.id], data.axes); return p === null ? '' : p.toFixed(1); })(), (data.songs[r.id] || {}).note || '',
+      ...data.axes.map((a) => { const v = ((data.songs[r.id] || {}).ratings || {})[a.id]; return typeof v === 'number' ? v : ''; })]));
     download('song-rankings.csv', [head, ...lines].join('\n'), 'text/csv');
   });
   $('csvArtists').addEventListener('click', () => {
@@ -725,7 +943,7 @@
       const e = per.get(n) || { plays: 0, plays30: 0 };
       e.plays += r.plays; e.plays30 += r.plays30; per.set(n, e);
     }
-    const arts = artistScoresNow(R.computeScores(data.order));
+    const arts = artistScoresNow(R.scoresOf(data));
     const head = 'rank,score,average_score,songs_ranked,plays_total,plays_last_30_days,artist';
     const lines = arts.map((a) => { const p = per.get(a.key) || { plays: 0, plays30: 0 };
       return csvLine([a.ranked ? a.rank : '', a.ranked ? a.score.toFixed(2) : '', a.avg.toFixed(2), a.n, p.plays, p.plays30, shown(a.name)]); });

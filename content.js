@@ -165,6 +165,14 @@
       .sugg div{padding:7px 10px;border-radius:7px;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .sugg div:hover,.sugg div.on{background:${THEME.card};color:${THEME.accent}}
       .err{color:#ff8a8a;font-size:12px;margin-top:6px}
+      .poly{width:100%;height:auto;display:block;touch-action:none;user-select:none;margin:0 0 2px}
+      .poly .ring,.poly .spoke{fill:none;stroke:#3a3a3a} .poly .spoke{stroke:#3a3a3a}
+      .poly .shape{fill:${THEME.accent}33;stroke:${THEME.accent};stroke-width:2;stroke-linejoin:round}
+      .poly.unrated .shape{stroke-dasharray:5 4;fill:${THEME.accent}14}
+      .poly .dot{fill:${THEME.accent};stroke:#222;stroke-width:2.5;cursor:grab}
+      .poly text{fill:#a7a7a7} .poly .val{fill:#fff;font-weight:700}
+      .next{background:none;border:0;color:${THEME.accent};font-size:14px;font-weight:700;cursor:pointer;padding:4px 2px} .next:hover{color:#fff}
+      .prof{text-align:center;color:#a7a7a7;font-size:13px;margin:0 0 8px} .prof b{color:#fff}
     </style>
     <div id="ui"></div>`;
   const ui = root.getElementById('ui');
@@ -191,7 +199,7 @@
     try { data = await load(); settings = await loadSettings(); plays = await loadPlays(); } catch (e) { return; } // extension was reloaded; stale script
     if (settings.hideButton || dismissed) { if (ui.innerHTML) ui.innerHTML = ''; lastShownId = undefined; return; }
     const { info, id, playId } = identify(np, data);
-    const sc = id ? R.computeScores(data.order)[id] : null;
+    const sc = id ? R.scoresOf(data)[id] : null;
     const n = (plays.counts[playId] || {}).n || 0;
     const key = playId + '|' + (sc ? sc.score + '|' + sc.rank : '') + '|' + n;
     if (key === lastShownId) return;
@@ -210,6 +218,41 @@
       <div class="sub" style="color:#fff;font-size:13px">How did you feel about it?</div>
       ${R.BUCKET_ORDER.map((b) => `<button class="btn" data-a="bucket:${b}"><b>${R.BUCKETS[b].label}</b></button>`).join('')}
       <button class="link" data-a="cancel">Cancel</button></div>`;
+  }
+
+  // First step of ranking: rate the song by dragging the corners of the polygon (one per axis). The shape gives its score
+  // and so its bucket, so there is no separate "how did you feel" question. With no axis that counts, fall back to that question.
+  const MAX_QUESTIONS = 4;                                  // head-to-head questions at most; the shape places it from there
+  const hasProfile = () => R.useProfile(flow.data) && flow.data.axes.some((a) => a.counts);
+  function initRatings() {
+    const rt = flow.song.ratings;
+    flow.rated = !!rt;
+    flow.ratings = Object.fromEntries(flow.data.axes.map((a) => [a.id, rt && typeof rt[a.id] === 'number' ? rt[a.id] : 3]));
+  }
+  function renderStart() {
+    if (!hasProfile()) return renderBucketPick();
+    if (!flow.ratings) initRatings();
+    renderProfile();
+  }
+  function profileInfo() {
+    const p = R.profileScore({ ratings: flow.ratings }, flow.data.axes);
+    return { p, bucket: R.bucketForScore(p) };
+  }
+  function drawProfile() {
+    SongPolygon.draw(root.getElementById('poly'), flow.data.axes, flow.ratings, flow.rated);
+    const { p, bucket } = profileInfo();
+    root.getElementById('prof').innerHTML = `${esc(R.BUCKETS[bucket].label)} · <b>${p.toFixed(1)}</b>`;
+  }
+  function renderProfile() {
+    const s = flow.song;
+    ui.innerHTML = `<div class="panel">
+      ${flow.fromConfirm ? '<button class="backbtn" data-a="back">← Back</button>' : ''}
+      <div class="row"><h3>${esc(s.title)}</h3><button class="iconlink" data-a="editsong" title="Edit title or artist">${PENCIL}</button></div><div class="sub">${esc(artistLine(s))}</div>
+      <svg class="poly" id="poly"></svg>
+      <div class="prof" id="prof"></div>
+      <div class="row"><button class="link" data-a="cancel" style="margin-top:0">Cancel</button><button class="next" data-a="rankit">Next →</button></div></div>`;
+    drawProfile();
+    SongPolygon.attach(root.getElementById('poly'), () => flow.data.axes, (i, v) => { flow.ratings[flow.data.axes[i].id] = v; flow.rated = true; drawProfile(); }, drawProfile);
   }
 
   // Shown when we aren't sure what the song is (messy YouTube title, or the same title is
@@ -238,13 +281,20 @@
       <button class="link" data-a="cancel">Cancel</button></div>`;
   }
 
+  // Why this song is being compared with: the same song by someone else, the same artist, or a similar profile.
+  function relation(other) {
+    if (R.titleKey(other.title) === R.titleKey(flow.song.title)) return ' · same song, other artist';
+    const mine = new Set((flow.song.artists || []).map((a) => R.artistKey(a, flow.data.aliases)));
+    if ((other.artists || []).some((a) => mine.has(R.artistKey(a, flow.data.aliases)))) return ' · same artist';
+    return flow.useProfile ? ' · similar feel' : '';
+  }
   function renderCompare() {
     const other = flow.data.songs[flow.list[R.midIndex(flow.state)]];
     const steps = R.remainingSteps(flow.state);
     ui.innerHTML = `<div class="panel">
       <button class="backbtn" data-a="back">← Back</button>
       <div class="row"><h3>Which do you prefer?</h3><span class="sub">~${steps} left</span></div>
-      <div class="sub">${esc(R.BUCKETS[flow.bucket].label)} pile${flow.state.pivot != null ? (R.titleKey(other.title) === R.titleKey(flow.song.title) ? ' · same song, other artist' : ' · same artist') : ''}</div>
+      <div class="sub">${esc(R.BUCKETS[flow.bucket].label)} pile${relation(other)}</div>
       ${cardHtml('new', flow.song, '')}
       <div class="vs">vs</div>
       ${cardHtml('old', other, '')}
@@ -271,14 +321,18 @@
     const { song, bucket, state, list, data, np } = flow;
     list.splice(state.pos, 0, song.id);
     data.order[bucket] = list;
+    const prev = data.songs[song.id] || song;                // keep what you wrote about it
     data.songs[song.id] = { id: song.id, title: song.title, artists: song.artists, bucket, rankedAt: Date.now(), addedAt: song.addedAt || Date.now() };   // addedAt: when it first entered your rankings
+    if (flow.useProfile) data.songs[song.id].ratings = flow.ratings; else if (prev.ratings) data.songs[song.id].ratings = prev.ratings;
+    if (prev.note) data.songs[song.id].note = prev.note;
     if (np.src) data.sources[np.src] = song.id;
     if (flow.info && flow.info.artists.length) R.linkSong(data, np.src, song.id, flow.info.artists);   // remember how the player spells the artist
     const key = R.songKey(song.title, song.artists, data.aliases);
     (flow.distinct || []).forEach((cid) => { data.distinct[cid + '|' + key] = true; });
     await save(data);
     await movePlays(flow.preId, song.id);
-    const sc = R.computeScores(data.order)[song.id];
+    for (const id of flow.absorbed || []) await movePlays(id, song.id);
+    const sc = R.scoresOf(data)[song.id];
     flow = null;
     toast(`<div class="sub">Ranked</div><h3>${esc(song.title)}</h3>
       <div class="big">${sc.score.toFixed(2)}</div><div class="sub">#${sc.rank} of ${Object.keys(data.songs).length} songs</div>`);
@@ -311,7 +365,7 @@
     const s = flow.song;                                    // for a ranked song this is the saved record itself
     s.title = title; s.artists = artists;
     flow.mode = null;
-    renderBucketPick();
+    renderStart();
   }
 
   async function startFlow(forceCheck = false) {
@@ -323,7 +377,7 @@
     if (id) {                                              // already ranked (maybe on the other site): re-rank it
       for (const b of R.BUCKET_ORDER) data.order[b] = data.order[b].filter((x) => x !== id);
       flow.song = data.songs[id];
-      return renderBucketPick();
+      return renderStart();
     }
     flow.cands = R.sameTitleSongs(data, info.title, info.artists);
     const inText = R.artistsInText(data, np.title);
@@ -339,7 +393,7 @@
   function beginRanking(title, artists) {
     const key = R.songKey(title, artists, flow.data.aliases);
     flow.song = { id: 'k:' + key, title, artists };
-    renderBucketPick();
+    renderStart();
   }
 
   // The user confirmed a title and artists.
@@ -369,13 +423,46 @@
     await movePlays(preId, id);
     const s = data.songs[id];
     await save(data);
-    const sc = R.computeScores(data.order)[id];
+    const sc = R.scoresOf(data)[id];
     flow = null;
     toast(`<div class="sub">Linked to your ranking</div><h3>${esc(s.title)}</h3>
       <div class="big">${sc.score.toFixed(2)}</div><div class="sub">#${sc.rank} · ${esc(artistLine(s))}</div>`);
   }
 
+  // The pile may already hold this very song (same title and artists) under another id, e.g. saved before the artist names
+  // matched up. Comparing a song with itself is pointless, so fold those records into this one before ranking: they leave
+  // the pile, their links point here, and their plays move over when the ranking is saved.
+  function absorbDuplicates() {
+    const d = flow.data, key = R.songKey(flow.song.title, flow.song.artists, d.aliases);
+    flow.absorbed = flow.absorbed || [];
+    for (const b of R.BUCKET_ORDER) for (const id of d.order[b].slice()) {
+      const s = d.songs[id];
+      if (!s || id === flow.song.id || (flow.distinct || []).includes(id)) continue;
+      if (R.songKey(s.title, s.artists, d.aliases) !== key) continue;
+      d.order[b] = d.order[b].filter((x) => x !== id);
+      for (const k of Object.keys(d.sources)) if (d.sources[k] === id) d.sources[k] = flow.song.id;
+      for (const k of Object.keys(d.songAliases)) if (d.songAliases[k] === id) d.songAliases[k] = flow.song.id;
+      if (!flow.song.note && s.note) flow.song.note = s.note;
+      flow.absorbed.push(id); delete d.songs[id];
+    }
+  }
+
+  // The polygon is rated: its score picks the bucket, and the new song is compared mostly with songs that feel like it.
+  async function startRanking() {
+    absorbDuplicates();
+    const { p, bucket } = profileInfo(), data = flow.data, rt = flow.ratings, scores = R.scoresOf(data);
+    flow.useProfile = true; flow.bucket = bucket; flow.history = [];
+    flow.list = data.order[bucket].slice();
+    const choose = (lo, hi) => R.pickSimilar(flow.list, data.songs, rt, data.axes, lo, hi);
+    const fit = (lo, hi) => { let i = lo; while (i < hi && ((scores[flow.list[i]] || {}).score || 0) >= p) i++; return i; };   // below the songs that score at least as high
+    flow.state = R.startInsertion(flow.list.length, R.pickPivot(flow.list, data.songs, flow.song, data.aliases), { max: MAX_QUESTIONS, choose, fit });
+    if (flow.state.done) return finish();
+    renderCompare();
+  }
+
   async function pickBucket(bucket) {
+    absorbDuplicates();
+    flow.useProfile = false;
     flow.bucket = bucket;
     flow.history = [];
     flow.list = flow.data.order[bucket].slice();
@@ -397,7 +484,7 @@
   function goBack() {
     if (!flow) return;
     if (flow.bucket && flow.history.length) { flow.state = flow.history.pop(); return renderCompare(); }
-    if (flow.bucket) { flow.bucket = null; flow.state = null; return renderBucketPick(); }
+    if (flow.bucket) { flow.bucket = null; flow.state = null; return renderStart(); }
     if (flow.fromConfirm) { flow.fromConfirm = false; flow.song = null; return renderConfirm(); }
     flow = null; lastShownId = undefined; renderIdle();
   }
@@ -409,11 +496,12 @@
     if (a === 'start') startFlow();
     else if (a === 'editsong') startEdit();
     else if (a === 'saveedit') saveEdit();
-    else if (a === 'editcancel') { flow.mode = null; renderBucketPick(); }
+    else if (a === 'editcancel') { flow.mode = null; renderStart(); }
     else if (a === 'dismiss') { dismissed = true; ui.innerHTML = ''; lastShownId = undefined; }
     else if (a === 'back') goBack();
     else if (a === 'cancel') { flow = null; lastShownId = undefined; renderIdle(); }
     else if (a.startsWith('bucket:')) pickBucket(a.slice(7));
+    else if (a === 'rankit') startRanking();
     else if (a === 'confirm') confirmSong();
     else if (a.startsWith('same:')) {
       const artists = parseArtists(root.getElementById('f-artist').value);

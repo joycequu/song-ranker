@@ -17,6 +17,7 @@
         "lib/pinyin.js",
         "lib/artist-names.js",
         "lib/rank.js",
+        "lib/polygon.js",
         "content.js"
       ],
       "run_at": "document_idle"

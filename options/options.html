@@ -122,17 +122,33 @@
   .sb{background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;padding:4px 5px;border-radius:6px} .sb:hover{color:var(--ink);background:var(--soft)} @keyframes fadein{from{opacity:0;transform:translateY(4px)}}
   #suggestModal .row{display:flex;gap:18px;justify-content:center}
   @media (prefers-reduced-motion:reduce){.deck .vinyl{animation:none}}
+  /* rank a song from the songs page */
+  #rankModal{position:fixed;inset:0;z-index:65;background:#000b;display:flex;align-items:center;justify-content:center} #rankModal[hidden]{display:none}
+  #rankBox{background:var(--bg);border-radius:14px;padding:20px 24px 16px;width:min(420px,92vw);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+  .rkopt{display:block;width:100%;text-align:left;background:var(--soft);color:var(--ink);border:0;border-radius:10px;padding:11px 14px;font:inherit;font-size:14px;cursor:pointer}
+  .rkopt:hover{background:var(--line)} .rkopt b{display:block;font-weight:600} .rkopt span{color:var(--muted);font-size:12px}
+  .rkbig{font-size:38px;font-weight:700;color:var(--c1);text-align:center;margin:2px 0}
+  .bk{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0;text-decoration:underline dotted;text-underline-offset:3px} .bk:hover{color:var(--ink)}
+  #rankBox .row{display:flex;justify-content:space-between;align-items:center;gap:18px}
   /* a song's profile: drag the corners of the polygon, add notes */
   #songModal,#axesModal{position:fixed;inset:0;z-index:60;background:#000b;display:flex;align-items:center;justify-content:center}
   #axesModal{z-index:70} #songModal[hidden],#axesModal[hidden]{display:none}
   #songModal .box,#axesModal .box{background:var(--bg);border-radius:14px;padding:20px 24px 16px;width:min(420px,92vw);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+  .sm-links{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:12px;margin-top:6px} .sm-links a{color:var(--muted);text-decoration:none} .sm-links a:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+  .smhead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  #smEditBox{display:flex;flex-direction:column;gap:8px} #smEditBox[hidden]{display:none}
+  #smEditBox input{background:var(--soft);color:var(--ink);border:0;border-radius:8px;padding:8px 11px;font:14px inherit;font-family:inherit} #smEditBox input:focus{outline:1px solid var(--line)}
+  .sugg{max-height:150px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;background:var(--soft);border-radius:10px;padding:4px;margin-top:-4px} .sugg[hidden]{display:none}
+  .sugg div{padding:7px 10px;border-radius:7px;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+  .sugg div:hover,.sugg div.on{background:var(--line);color:var(--c1)}
+  #smEditBox .row{justify-content:space-between} .sm-err{color:#e08a8a;font-size:12px;min-height:0}
   .sm-title{font-size:16px;font-weight:600} .sm-sub{font-size:12px;color:var(--muted);margin-top:2px}
   #smPoly{width:100%;max-width:340px;align-self:center;touch-action:none;user-select:none}
   :is(#smPoly,.polysvg) .ring{fill:none;stroke:var(--line)} :is(#smPoly,.polysvg) .spoke{stroke:var(--line)}
-  #smPoly .dot{fill:var(--c1);stroke:var(--bg);stroke-width:2.5;cursor:grab}
+  :is(#smPoly,#rkPoly) .dot{fill:var(--c1);stroke:var(--bg);stroke-width:2.5;cursor:grab}
   :is(#smPoly,.polysvg) .shape{fill:color-mix(in srgb,var(--c1) 28%,transparent);stroke:var(--c1);stroke-width:2;stroke-linejoin:round}
   :is(#smPoly,.polysvg).unrated .shape{stroke-dasharray:5 4;fill:color-mix(in srgb,var(--c1) 10%,transparent)}
-  :is(#smPoly,.polysvg) text{fill:var(--muted)} #smPoly .val{fill:var(--ink);font-weight:700}
+  :is(#smPoly,.polysvg) text{fill:var(--muted)} :is(#smPoly,#rkPoly) .val{fill:var(--ink);font-weight:700}
   .ahead{display:flex;align-items:center;justify-content:space-between;gap:24px}
   .aprof{flex:none;width:270px}
   .astats{display:grid;grid-template-columns:auto auto;justify-content:start;gap:3px 18px;margin:8px 0 0;font-size:13px} .astats dt{color:var(--muted)} .astats dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -217,22 +233,27 @@
     <button class="act" id="theme" title="Switch between following your system, light and dark">theme: auto</button>
     <details class="menu" id="dataMenu"><summary>data ▾</summary><div class="menubox">
       <button class="act" id="csv">export songs (csv)</button><button class="act" id="csvArtists">export artists (csv)</button>
-      <button class="act" id="json">backup (json)</button><button class="act" id="import">import backup</button></div></details>
+      <button class="act" id="json">backup (json)</button><button class="act" id="import">import backup</button>
+      <button class="act" id="resetRank" title="Clear all rankings and start over; listening history is kept">re-rank everything…</button><button class="act" id="undoReset" hidden>undo re-rank reset</button></div></details>
     <input type="file" id="file" accept="application/json" hidden>
   </div>
   <div id="out"></div>
 </main>
 <div id="songModal" hidden><div class="box">
-  <div><div class="sm-title" id="smTitle"></div><div class="sm-sub" id="smSub"></div></div>
+  <div id="smView"><div class="smhead"><div class="sm-title" id="smTitle"></div><button class="iconbtn" id="smEdit" title="Edit title or artist"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5l2.5 2.5L5.5 13 2 14l1-3.5z"/></svg></button></div><div class="sm-sub" id="smSub"></div></div>
+  <div id="smEditBox" hidden><input type="text" id="smEditTitle" placeholder="Title"><input type="text" id="smEditArtist" placeholder="Artist (separate several with commas)" autocomplete="off"><div class="sugg" id="smSugg" hidden></div>
+    <div class="sm-err" id="smEditErr"></div><div class="row"><button class="act" id="smEditCancel">cancel</button><button class="act" id="smEditSave">save</button></div></div>
+  <div class="sm-links" id="smLinks"></div>
   <svg id="smPoly" viewBox="-150 -125 300 270"></svg>
   <div class="sm-score" id="smScore"></div>
   <textarea id="smNote" placeholder="Notes (optional)"></textarea>
-  <div class="row" style="justify-content:flex-end"><button class="act" id="smClose">done</button></div></div></div>
+  <div class="row"><button class="act" id="smRerank" title="Rank this song again with comparisons">re-rank</button><button class="act" id="smClose">done</button></div></div></div>
 <div id="axesModal" hidden><div class="box">
   <div class="sm-title">Axes</div>
   <div class="sm-sub">Pick 3 to 8 things to rate songs on. Axes that count are averaged into a song's profile score; the others (calm, energy…) just describe the song.</div>
   <div id="axList"></div>
   <div class="row"><button class="act" id="axAdd">+ add axis</button><button class="act" id="axClose">done</button></div></div></div>
+<div id="rankModal" hidden><div class="box" id="rankBox"></div></div>
 <div id="suggestModal" hidden><div class="box">
   <svg class="deck" id="deck" viewBox="0 0 320 240" aria-hidden="true">
     <rect class="plinth" x="2" y="2" width="316" height="236" rx="16"/>

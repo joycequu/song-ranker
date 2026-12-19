@@ -24,6 +24,7 @@
 
   const SETTINGS_KEY = 'songRankerSettings';
   const PLAYS_KEY = 'songRankerPlays';
+  const RESET_BACKUP = 'songRankerBackupBeforeReset';
   async function load() {
     const o = await chrome.storage.local.get([STORE_KEY, SETTINGS_KEY, PLAYS_KEY]);
     const snapshot = JSON.stringify({ data: o[STORE_KEY] || null, plays: o[PLAYS_KEY] || null });   // for the safety copy below
@@ -466,7 +467,7 @@
 
   function render() {
     nameOf = R.nameResolver(data);
-    $('useProfile').checked = R.useProfile(data);
+    $('useProfile').checked = R.useProfile(data); refreshUndo();
     $('axesBtn').style.display = R.useProfile(data) ? '' : 'none';
     const q = $('q').value.trim().toLowerCase();
     const songs = songRows();
@@ -495,15 +496,22 @@
       const head = (key, label, tip) =>
         `<th class="sortable${sortKey === key ? ' sorted' : ''}" data-sort="${key}"${tip ? ` title="${esc(tip)}"` : ''}>${label}${sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}</th>`;
       const playsTip2 = `A play counts after 30 seconds of listening. Counting started ${plays.since ? new Date(plays.since).toLocaleDateString() : 'when you next play a song'}; earlier plays aren't included.`;
-      out.innerHTML = rows.length
-        ? `<table><tr>${head('rank', '#')}${head('score', 'Score')}${head('title', 'Song')}${head('artist', 'Artist')}${head('plays', 'Plays', playsTip2)}${head('date', 'Last ranked')}<th></th></tr>${rows
+      const unranked = Object.values(data.songs).filter((s) => s.unranked && (!q || (s.title + ' ' + artistLine(s)).toLowerCase().includes(q)))
+        .sort((a, b) => playsOf(b.id) - playsOf(a.id) || a.title.localeCompare(b.title));
+      const unrankedHtml = unranked.length
+        ? `<p class="hint"><b>${unranked.length}</b> song${unranked.length === 1 ? '' : 's'} not ranked yet. Click one to rank it.</p>
+          <table><tr><th>Song</th><th>Artist</th><th>Plays</th><th></th></tr>${unranked.map((s) => `<tr class="click" data-rank="${esc(s.id)}"><td>${esc(s.title)}${s.note ? `<span class="notei" title="${esc(s.note)}">${NOTE_ICON}</span>` : ''}</td>
+            <td class="artistcol">${artistLinks(s)}</td><td class="plays">${playsOf(s.id) || '—'}</td><td class="date" style="text-align:right">rank →</td></tr>`).join('')}</table>` : '';
+      const rankedHtml = rows.length
+        ? `<table style="${unranked.length ? 'margin-top:22px' : ''}"><tr>${head('rank', '#')}${head('score', 'Score')}${head('title', 'Song')}${head('artist', 'Artist')}${head('plays', 'Plays', playsTip2)}${head('date', 'Last ranked')}<th></th></tr>${rows
             .map((s) => `<tr class="click" data-song="${esc(s.id)}"><td class="n${podium(s.rank)}">${s.rank}</td><td class="s ${s.bucket}"><span>${s.score.toFixed(2)}</span></td>
               <td>${esc(s.title)}${s.note ? `<span class="notei" title="${esc(s.note)}">${NOTE_ICON}</span>` : ''}</td>
               <td class="artistcol">${artistLinks(s)}</td>
               <td class="plays" title="${esc(playsTip(s.id))}">${playsOf(s.id) || '—'}</td>
               <td class="date" title="${esc(fmtFull(s.rankedAt))}">${esc(fmtDate(s.rankedAt))}</td>
               <td><button class="x" data-del="${esc(s.id)}" title="Remove">✕</button></td></tr>`).join('')}</table>`
-        : `<div class="empty">${songs.length ? (addedWithin && !q ? `No songs added in the last ${addedWithin} days.` : 'No matches.') : 'Nothing ranked yet. Play a song on Spotify or YouTube Music and click “Rank”.'}</div>`;
+        : (unranked.length && !q ? '' : `<div class="empty">${songs.length ? (addedWithin && !q ? `No songs added in the last ${addedWithin} days.` : 'No matches.') : 'Nothing ranked yet. Play a song on Spotify or YouTube Music and click “Rank”.'}</div>`);
+      out.innerHTML = unrankedHtml + rankedHtml;
       return;
     }
 
@@ -633,6 +641,8 @@
       selectedArtist = art.dataset.artist; setTab('artists'); render(); $('out').scrollTop = 0;
       return;
     }
+    const rr = e.target.closest('tr[data-rank]');            // a song waiting to be ranked again
+    if (rr) { openRank(rr.dataset.rank); return; }
     const sr = e.target.closest('tr[data-song]');            // a song row: open its profile (polygon + notes)
     if (sr && !e.target.closest('[data-del]')) openSong(sr.dataset.song);
   });
@@ -771,7 +781,8 @@
   $('sugMore').addEventListener('click', () => showSuggestions(false));
   document.addEventListener('keydown', (e) => {            // Esc closes whichever popup is open
     if (e.key !== 'Escape') return;
-    if (!$('axesModal').hidden) { $('axesModal').hidden = true; if (SM.id) drawPoly(); }
+    if (!$('rankModal').hidden) { $('rankModal').hidden = true; render(); }
+    else if (!$('axesModal').hidden) { $('axesModal').hidden = true; if (SM.id) drawPoly(); }
     else if (!$('songModal').hidden) closeSong();
     else if (!$('suggestModal').hidden) { $('suggestModal').hidden = true; $('deck').classList.remove('playing'); }
     else if (!$('shareModal').hidden) $('shareModal').hidden = true;
@@ -795,6 +806,115 @@
   });
 
 
+  // ---- Rank (or re-rank) a song here: polygon, then a few comparisons, same as in the player ---------------------
+  const RK = {};
+  const rkBucketLabel = (b) => R.BUCKETS[b].label;
+  const rkInfo = () => {
+    const p = R.profileScore({ ratings: RK.ratings }, data.axes);
+    return { p, bucket: RK.bucketPick || R.bucketForScore(p) };
+  };
+  function openRank(id) {
+    const s = data.songs[id]; if (!s) return;
+    Object.assign(RK, { id, history: [], state: null, bucket: null, bucketPick: undefined, profile: R.useProfile(data) && data.axes.some((a) => a.counts) });
+    const rt = s.ratings;
+    RK.rated = !!rt;
+    RK.ratings = Object.fromEntries(data.axes.map((a) => [a.id, rt && typeof rt[a.id] === 'number' ? rt[a.id] : 3]));
+    $('rankModal').hidden = false;
+    if (RK.profile) rkProfile(); else rkBuckets();
+  }
+  const rkHead = (extra = '') => { const s = data.songs[RK.id]; return `<div><div class="sm-title">${esc(s.title)}</div><div class="sm-sub">${esc(artistLine(s))}${extra}</div><div class="sm-links">${linksHtml(RK.id)}<button class="bk" data-rk="edit">edit</button></div></div>`; };
+  function rkBuckets() {
+    $('rankBox').innerHTML = `${rkHead()}<div class="sm-sub" style="color:var(--ink)">How did you feel about it?</div>
+      ${R.BUCKET_ORDER.map((b) => `<button class="rkopt" data-rk="bucket:${b}">${esc(rkBucketLabel(b))}</button>`).join('')}
+      <div class="row"><button class="act" data-rk="cancel">cancel</button><span></span></div>`;
+  }
+  function rkProfile() {
+    $('rankBox').innerHTML = `${rkHead()}<svg class="polysvg" id="rkPoly" style="max-width:340px;align-self:center"></svg><div class="sm-score" id="rkProf"></div>
+      <div class="row"><button class="act" data-rk="cancel">cancel</button><button class="act" data-rk="next">next →</button></div>`;
+    rkDraw();
+    SongPolygon.attach($('rkPoly'), () => data.axes, (i, v) => { RK.ratings[data.axes[i].id] = v; RK.rated = true; RK.bucketPick = undefined; rkDraw(); }, rkDraw);
+  }
+  function rkDraw() {
+    SongPolygon.draw($('rkPoly'), data.axes, RK.ratings, RK.rated);
+    const { p, bucket } = rkInfo();
+    $('rkProf').innerHTML = `<button class="bk" data-rk="cycle" title="Tap to choose a different bucket">${esc(rkBucketLabel(bucket))}</button> · <b>${p.toFixed(1)}</b>`;
+  }
+  function rkStart(bucket) {
+    const song = data.songs[RK.id];
+    RK.bucket = bucket; RK.history = [];
+    RK.list = (data.order[bucket] || []).filter((x) => x !== RK.id);
+    const tmp = { ...data, order: Object.fromEntries(R.BUCKET_ORDER.map((b) => [b, data.order[b].filter((x) => x !== RK.id)])) };
+    const scores = R.scoresOf(tmp), p = RK.profile ? rkInfo().p : null, rt = RK.ratings;
+    const opts = RK.profile ? {
+      max: 4,
+      choose: (lo, hi, skipped) => R.pickSimilar(RK.list, data.songs, rt, data.axes, lo, hi, skipped),
+      fit: (lo, hi) => { let i = lo; while (i < hi && ((scores[RK.list[i]] || {}).score || 0) >= p) i++; return i; },
+    } : {};
+    RK.state = R.startInsertion(RK.list.length, R.pickPivot(RK.list, data.songs, song, data.aliases), opts);
+    if (RK.state.done) return rkFinish();
+    rkCompare();
+  }
+  function rkCompare() {
+    const song = data.songs[RK.id], other = data.songs[RK.list[R.midIndex(RK.state)]];
+    let why = '';
+    if (R.titleKey(other.title) === R.titleKey(song.title)) why = ' · same song, other artist';
+    else if ((other.artists || []).some((a) => (song.artists || []).some((b) => R.artistKey(a, data.aliases) === R.artistKey(b, data.aliases)))) why = ' · same artist';
+    else if (RK.profile) why = ' · similar feel';
+    const card = (a, s) => `<button class="rkopt" data-rk="${a}"><b>${esc(s.title)}</b><span>${esc(artistLine(s))}</span></button>`;
+    $('rankBox').innerHTML = `<div class="row"><div class="sm-title">Which do you prefer?</div><span class="sm-sub">~${R.remainingSteps(RK.state)} left</span></div>
+      <div class="sm-sub">${esc(rkBucketLabel(RK.bucket))} pile${why}</div>${card('new', song)}<div class="sm-sub" style="text-align:center;margin:-4px 0">vs</div>${card('old', other)}
+      <div class="row"><span><button class="act" data-rk="back">← back</button> <button class="act" data-rk="tie">too close to call</button> <button class="act" data-rk="skip" title="Don't remember it? Compare with a different song">skip</button></span><button class="act" data-rk="cancel">cancel</button></div>`;
+  }
+  async function rkFinish() {
+    const id = RK.id, s = data.songs[id];
+    for (const b of R.BUCKET_ORDER) data.order[b] = data.order[b].filter((x) => x !== id);
+    const list = data.order[RK.bucket]; list.splice(RK.state.pos, 0, id);
+    s.bucket = RK.bucket; delete s.unranked; s.rankedAt = Date.now(); s.addedAt = s.addedAt || s.rankedAt;
+    if (RK.profile) s.ratings = RK.ratings;
+    await save();
+    const sc = R.scoresOf(data)[id], nextId = Object.values(data.songs).filter((x) => x.unranked).sort((a, b) => playsOf(b.id) - playsOf(a.id))[0];
+    $('rankBox').innerHTML = `<div class="sm-sub">Ranked</div>${rkHead()}<div class="rkbig">${sc.score.toFixed(2)}</div><div class="sm-sub">#${sc.rank} of ${Object.keys(R.scoresOf(data)).length} songs</div>
+      <div class="row"><button class="act" data-rk="done">done</button>${nextId ? `<button class="act" data-rk="nextsong:${esc(nextId.id)}">next song →</button>` : '<span></span>'}</div>`;
+    render();
+  }
+  $('rankBox').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rk]'); if (!b) return;
+    const a = b.dataset.rk;
+    if (a === 'cancel' || a === 'done') { $('rankModal').hidden = true; render(); }
+    else if (a === 'edit') { $('rankModal').hidden = true; openSong(RK.id, true); }
+    else if (a === 'cycle') { RK.bucketPick = R.BUCKET_ORDER[(R.BUCKET_ORDER.indexOf(rkInfo().bucket) + 1) % R.BUCKET_ORDER.length]; rkDraw(); }
+    else if (a === 'next') rkStart(rkInfo().bucket);
+    else if (a.startsWith('bucket:')) rkStart(a.slice(7));
+    else if (a.startsWith('nextsong:')) openRank(a.slice(9));
+    else if (a === 'back') {
+      if (RK.history.length) { RK.state = RK.history.pop(); rkCompare(); }
+      else if (RK.profile) rkProfile(); else rkBuckets();
+    } else if (a === 'skip') {
+      RK.history.push(RK.state); RK.state = R.skip(RK.state);
+      if (RK.state.done) rkFinish(); else rkCompare();
+    } else if (a === 'new' || a === 'old' || a === 'tie') {
+      RK.history.push(RK.state); RK.state = R.answer(RK.state, a);
+      if (RK.state.done) rkFinish(); else rkCompare();
+    }
+  });
+  $('rankModal').addEventListener('click', (e) => { if (e.target.id === 'rankModal') { $('rankModal').hidden = true; render(); } });
+
+  // Links to a song on Spotify and YouTube Music. A track or video id seen in the player (data.sources) gives a direct link;
+  // otherwise it's a search for the title and artists.
+  function songLinks(id) {
+    const s = data.songs[id] || {}, ids = { sp: null, yt: null };
+    for (const [src, sid] of Object.entries(data.sources || {})) if (sid === id) { const k = src.slice(0, 2); if (k in ids && !ids[k]) ids[k] = src.slice(3); }
+    const q = encodeURIComponent([s.title, ...(s.artists || []).map((a) => a.name)].join(' '));
+    return {
+      sp: { url: ids.sp ? `https://open.spotify.com/track/${ids.sp}` : `https://open.spotify.com/search/${q}`, direct: !!ids.sp },
+      yt: { url: ids.yt ? `https://music.youtube.com/watch?v=${ids.yt}` : `https://music.youtube.com/search?q=${q}`, direct: !!ids.yt },
+    };
+  }
+  const linksHtml = (id) => {
+    const l = songLinks(id), a = (x, name) => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${x.direct ? 'Open this song' : 'Search for this song'}">${name} ↗</a>`;
+    return `${a(l.sp, 'Spotify')}${a(l.yt, 'YouTube Music')}`;
+  };
+
   // ---- Song profile: drag the corners of the polygon (one corner per axis, 0-10) and write notes -----------------
   const SM = { id: null, timer: 0 };
   const smValues = () => { const rt = (data.songs[SM.id] || {}).ratings; return Object.fromEntries(data.axes.map((a) => [a.id, rt && typeof rt[a.id] === 'number' ? rt[a.id] : 3])); };
@@ -806,15 +926,88 @@
       ? `profile score <b>${prof === null ? '–' : prof.toFixed(1)}</b>${sc ? ` · ranked <b>#${sc.rank}</b> (${sc.score.toFixed(2)})` : ''}`
       : (sc ? `ranked <b>#${sc.rank}</b> (${sc.score.toFixed(2)})` : ''));
   }
-  function openSong(id) {
+  function smShowHead() {
+    const s = data.songs[SM.id];
+    $('smTitle').textContent = s.title; $('smSub').textContent = artistLine(s);
+    $('smLinks').innerHTML = linksHtml(SM.id);
+  }
+  function openSong(id, edit) {
     const s = data.songs[id]; if (!s) return;
     SM.id = id;
-    $('smTitle').textContent = s.title; $('smSub').textContent = artistLine(s);
+    $('smView').hidden = false; $('smEditBox').hidden = true;
+    smShowHead();
     $('smNote').value = s.note || '';
     const on = R.useProfile(data);                          // with profiles off, only the notes are left
     for (const el of ['smPoly', 'smScore']) $(el).style.display = on ? '' : 'none';
     $('songModal').hidden = false; if (on) drawPoly();
+    if (edit) smStartEdit();
   }
+  // Edit the title and artists. If they now match another song, offer to merge the two.
+  const isRanked = (id) => R.BUCKET_ORDER.some((b) => data.order[b].includes(id));
+  function smStartEdit() {
+    const s = data.songs[SM.id];
+    $('smEditTitle').value = s.title; $('smEditArtist').value = (s.artists || []).map((a) => a.name).join(', ');
+    $('smEditErr').textContent = ''; $('smSugg').hidden = true; $('smView').hidden = true; $('smEditBox').hidden = false; $('smEditTitle').focus();
+  }
+  async function smSaveEdit() {
+    const s = data.songs[SM.id], title = R.displayTitle($('smEditTitle').value.trim());
+    const names = $('smEditArtist').value.split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
+    if (!title) { $('smEditErr').textContent = 'Enter a title.'; return; }
+    if (!names.length) { $('smEditErr').textContent = 'Enter the artist.'; return; }
+    s.title = title; s.artists = names.map((n) => (s.artists || []).find((a) => a.name === n) || { name: n });
+    if (plays.meta && plays.meta[SM.id]) plays.meta[SM.id] = { title, artists: names };
+    const key = R.songKey(title, s.artists, data.aliases);
+    const other = Object.keys(data.songs).find((id) => id !== SM.id && R.songKey(data.songs[id].title, data.songs[id].artists || [], data.aliases) === key);
+    if (other) {
+      const o = data.songs[other], sc = R.scoresOf(data);
+      if (confirm(`This is now the same song as “${o.title}” (${artistLine(o)}${sc[other] ? `, #${sc[other].rank}` : ', not ranked'}). Merge them?\n\nPlays, links and notes are combined, and the merged song keeps ${isRanked(SM.id) || !isRanked(other) ? 'this song’s' : 'the other song’s'} place in your ranking.`)) {
+        const keep = isRanked(SM.id) || !isRanked(other) ? SM.id : other, drop = keep === SM.id ? other : SM.id;
+        R.mergeSongs(data, plays, drop, keep);
+        SM.id = keep;
+        await chrome.storage.local.set({ [PLAYS_KEY]: plays });
+      }
+    }
+    await save();
+    $('smEditBox').hidden = true; $('smView').hidden = false;
+    $('smNote').value = data.songs[SM.id].note || ''; smShowHead(); if (R.useProfile(data)) drawPoly();
+    render();
+  }
+  // Artist suggestions (as when ranking in the player): up to your known artists matching the name being typed after the last comma.
+  let smSuggIdx = -1;
+  function smShowSugg() {
+    const input = $('smEditArtist'), box = $('smSugg');
+    const typed = input.value.split(/[,，、]/).pop().trim(), q = R.normText(typed), qp = R.nameText(typed);
+    const all = [...R.knownArtists(data).values()];
+    const hits = (typed ? all.filter((n) => R.normText(n).includes(q) || R.nameText(n).includes(qp)) : all).filter((n) => R.normText(n) !== q);
+    box.innerHTML = hits.map((n, i) => `<div data-v="${esc(n)}" class="${i === smSuggIdx ? 'on' : ''}">${esc(n)}</div>`).join('');
+    box.hidden = !hits.length;
+  }
+  function smPickSugg(v) {
+    const input = $('smEditArtist'), parts = input.value.split(/[,，、]/);
+    parts[parts.length - 1] = v;
+    input.value = parts.map((p) => p.trim()).filter(Boolean).join(', ');
+    $('smSugg').hidden = true; smSuggIdx = -1; input.focus();
+  }
+  $('smEditArtist').addEventListener('input', () => { smSuggIdx = -1; smShowSugg(); });
+  $('smEditArtist').addEventListener('focus', () => { smSuggIdx = -1; smShowSugg(); });
+  $('smSugg').addEventListener('mousedown', (e) => { const it = e.target.closest('[data-v]'); if (it) { e.preventDefault(); smPickSugg(it.dataset.v); } });
+  $('smEdit').addEventListener('click', smStartEdit);
+  $('smEditCancel').addEventListener('click', () => { $('smEditBox').hidden = true; $('smView').hidden = false; });
+  $('smEditSave').addEventListener('click', smSaveEdit);
+  $('smEditBox').addEventListener('keydown', (e) => {
+    const box = $('smSugg');
+    if (e.target.id === 'smEditArtist' && !box.hidden) {                 // arrow keys / enter pick a suggestion, esc hides the list
+      const items = [...box.children];
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); smSuggIdx = (smSuggIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items.forEach((el, i) => el.classList.toggle('on', i === smSuggIdx)); items[smSuggIdx].scrollIntoView({ block: 'nearest' }); return;
+      }
+      if (e.key === 'Enter' && smSuggIdx >= 0 && !e.isComposing) { e.preventDefault(); smPickSugg(items[smSuggIdx].dataset.v); return; }
+      if (e.key === 'Escape') { e.stopPropagation(); box.hidden = true; return; }
+    }
+    if (e.key === 'Enter' && !e.isComposing) smSaveEdit();
+    else if (e.key === 'Escape') { e.stopPropagation(); $('smEditBox').hidden = true; $('smView').hidden = false; }
+  });
   const smSave = () => { clearTimeout(SM.timer); SM.timer = setTimeout(() => save(), 350); };
   SongPolygon.attach($('smPoly'), () => data.axes, (axis, val) => {
     const cur = smValues(); cur[data.axes[axis].id] = val;
@@ -832,6 +1025,7 @@
     await save(); render();
   }
   $('smClose').addEventListener('click', closeSong);
+  $('smRerank').addEventListener('click', async () => { const id = SM.id; await closeSong(); openRank(id); });
   $('songModal').addEventListener('click', (e) => { if (e.target.id === 'songModal') closeSong(); });
 
   // ---- Axes: name them, choose which count toward the profile score --------------------------------------------
@@ -952,6 +1146,35 @@
   // The backup holds everything: rankings, matching answers (aliases, links) and the play log.
   $('json').addEventListener('click', () => download('song-ranker-backup.json',
     JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), ...data, plays }, null, 2), 'application/json'));
+  // Start the rankings over without touching listening history: every song leaves the ranking but stays listed (with its
+  // notes and ratings) as "not ranked yet", to be ranked again one by one. A copy of everything is saved first.
+  async function refreshUndo() {
+    const o = await chrome.storage.local.get(RESET_BACKUP), b = o[RESET_BACKUP];
+    $('undoReset').hidden = !b;
+    // An earlier version of the reset deleted the songs: bring them back, unranked, from that backup.
+    if (b && b.data && !Object.keys(data.songs).length && !R.BUCKET_ORDER.some((k) => (data.order[k] || []).length)) {
+      for (const [id, s] of Object.entries(b.data.songs || {})) data.songs[id] = { ...s, unranked: true };
+      data.sources = { ...(b.data.sources || {}), ...data.sources }; data.songAliases = { ...(b.data.songAliases || {}), ...data.songAliases };
+      delete data.prior;
+      await save(); render();
+    }
+  }
+  $('resetRank').addEventListener('click', async () => {
+    const n = Object.keys(data.songs).length;
+    if (!n) return alert('There are no ranked songs to clear.');
+    if (!confirm(`Start your rankings over?\n\nThis clears the order and scores of all ${n} songs. They stay on the songs page, with their notes and ratings, so you can rank them again one by one. Your listening history is kept, and a backup is saved first so you can undo.`)) return;
+    await chrome.storage.local.set({ [RESET_BACKUP]: { at: Date.now(), data: JSON.parse(JSON.stringify(data)) } });
+    for (const s of Object.values(data.songs)) { s.unranked = true; delete s.bucket; }
+    data.order = { love: [], fine: [], dislike: [] }; data.snoozed = {};
+    selectedArtist = null;
+    await save(); await refreshUndo(); render();
+  });
+  $('undoReset').addEventListener('click', async () => {
+    const o = await chrome.storage.local.get(RESET_BACKUP), b = o[RESET_BACKUP];
+    if (!b || !confirm('Go back to your rankings from before the reset? Rankings made since then are replaced.')) return;
+    data = R.normalizeData(b.data); selectedArtist = null;
+    await save(); await chrome.storage.local.remove(RESET_BACKUP); await refreshUndo(); render();
+  });
   $('import').addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', async (e) => {
     const f = e.target.files[0];

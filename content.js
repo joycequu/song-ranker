@@ -172,6 +172,7 @@
       .poly .dot{fill:${THEME.accent};stroke:#222;stroke-width:2.5;cursor:grab}
       .poly text{fill:#a7a7a7} .poly .val{fill:#fff;font-weight:700}
       .next{background:none;border:0;color:${THEME.accent};font-size:14px;font-weight:700;cursor:pointer;padding:4px 2px} .next:hover{color:#fff}
+      .bk{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0;text-decoration:underline dotted;text-underline-offset:3px} .bk:hover{color:#fff}
       .prof{text-align:center;color:#a7a7a7;font-size:13px;margin:0 0 8px} .prof b{color:#fff}
     </style>
     <div id="ui"></div>`;
@@ -236,12 +237,12 @@
   }
   function profileInfo() {
     const p = R.profileScore({ ratings: flow.ratings }, flow.data.axes);
-    return { p, bucket: R.bucketForScore(p) };
+    return { p, bucket: flow.bucketPick || R.bucketForScore(p), auto: !flow.bucketPick };
   }
   function drawProfile() {
     SongPolygon.draw(root.getElementById('poly'), flow.data.axes, flow.ratings, flow.rated);
     const { p, bucket } = profileInfo();
-    root.getElementById('prof').innerHTML = `${esc(R.BUCKETS[bucket].label)} · <b>${p.toFixed(1)}</b>`;
+    root.getElementById('prof').innerHTML = `<button class="bk" data-a="cyclebucket" title="Tap to choose a different bucket">${esc(R.BUCKETS[bucket].label)}</button> · <b>${p.toFixed(1)}</b>`;
   }
   function renderProfile() {
     const s = flow.song;
@@ -252,7 +253,7 @@
       <div class="prof" id="prof"></div>
       <div class="row"><button class="link" data-a="cancel" style="margin-top:0">Cancel</button><button class="next" data-a="rankit">Next →</button></div></div>`;
     drawProfile();
-    SongPolygon.attach(root.getElementById('poly'), () => flow.data.axes, (i, v) => { flow.ratings[flow.data.axes[i].id] = v; flow.rated = true; drawProfile(); }, drawProfile);
+    SongPolygon.attach(root.getElementById('poly'), () => flow.data.axes, (i, v) => { flow.ratings[flow.data.axes[i].id] = v; flow.rated = true; flow.bucketPick = undefined; drawProfile(); }, drawProfile);
   }
 
   // Shown when we aren't sure what the song is (messy YouTube title, or the same title is
@@ -298,7 +299,7 @@
       ${cardHtml('new', flow.song, '')}
       <div class="vs">vs</div>
       ${cardHtml('old', other, '')}
-      <button class="link" data-a="tie">Too close to call</button>
+      <button class="link" data-a="tie">Too close to call</button> <button class="link" data-a="skip" title="Don't remember it? Compare with a different song">Skip</button>
       <button class="link" data-a="cancel" style="float:right">Cancel</button></div>`;
   }
 
@@ -419,6 +420,10 @@
   // This item is a song you already ranked (e.g. on the other site): remember the link.
   async function linkTo(id, artists) {
     const { data, np, preId } = flow;
+    if (!R.scoresOf(data)[id]) {                          // a song waiting to be ranked again after a reset: rank it now
+      R.linkSong(data, np.src, id, artists); flow.song = data.songs[id]; flow.preId = preId;
+      return renderStart();
+    }
     R.linkSong(data, np.src, id, artists);
     await movePlays(preId, id);
     const s = data.songs[id];
@@ -453,7 +458,7 @@
     const { p, bucket } = profileInfo(), data = flow.data, rt = flow.ratings, scores = R.scoresOf(data);
     flow.useProfile = true; flow.bucket = bucket; flow.history = [];
     flow.list = data.order[bucket].slice();
-    const choose = (lo, hi) => R.pickSimilar(flow.list, data.songs, rt, data.axes, lo, hi);
+    const choose = (lo, hi, skipped) => R.pickSimilar(flow.list, data.songs, rt, data.axes, lo, hi, skipped);
     const fit = (lo, hi) => { let i = lo; while (i < hi && ((scores[flow.list[i]] || {}).score || 0) >= p) i++; return i; };   // below the songs that score at least as high
     flow.state = R.startInsertion(flow.list.length, R.pickPivot(flow.list, data.songs, flow.song, data.aliases), { max: MAX_QUESTIONS, choose, fit });
     if (flow.state.done) return finish();
@@ -468,6 +473,14 @@
     flow.list = flow.data.order[bucket].slice();
     // First question: the same song by another artist, else a song by the same artist (if the pile has one), then normal binary search.
     flow.state = R.startInsertion(flow.list.length, R.pickPivot(flow.list, flow.data.songs, flow.song, flow.data.aliases));
+    if (flow.state.done) return finish();
+    renderCompare();
+  }
+
+  // Skip: I don't know the other song, so compare with a different one (not counted as a question).
+  function skipSong() {
+    flow.history.push(flow.state);
+    flow.state = R.skip(flow.state);
     if (flow.state.done) return finish();
     renderCompare();
   }
@@ -502,13 +515,15 @@
     else if (a === 'cancel') { flow = null; lastShownId = undefined; renderIdle(); }
     else if (a.startsWith('bucket:')) pickBucket(a.slice(7));
     else if (a === 'rankit') startRanking();
+    else if (a === 'cyclebucket') { flow.bucketPick = R.BUCKET_ORDER[(R.BUCKET_ORDER.indexOf(profileInfo().bucket) + 1) % R.BUCKET_ORDER.length]; drawProfile(); }   // tap: Loved -> Fine -> Disliked -> ...
     else if (a === 'confirm') confirmSong();
     else if (a.startsWith('same:')) {
       const artists = parseArtists(root.getElementById('f-artist').value);
       linkTo(a.slice(5), artists);
     } else if (a.startsWith('chip:')) {
       root.getElementById('f-artist').value = flow.chipValues[Number(a.slice(5))];
-    } else if (a === 'new' || a === 'old' || a === 'tie') respond(a);
+    } else if (a === 'skip') skipSong();
+    else if (a === 'new' || a === 'old' || a === 'tie') respond(a);
   });
   // Artist suggestions: up to 5 names from your library, matched against the name being typed (after the last comma).
   let suggIdx = -1;
